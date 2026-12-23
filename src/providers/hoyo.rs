@@ -17,9 +17,11 @@ pub struct Hoyo {
     pub api_global: &'static str,
     pub api_cn: &'static str,
     pub type_param: &'static str,
+    /// 다른 주소로 물어야 하는 채널: getGachaLog 대신 쓸 이름
+    pub alt_api: fn(&str) -> Option<&'static str>,
     pub top_rank: &'static str,
     pub mid_rank: &'static str,
-    pub is_standard: fn(&Pull) -> bool,
+    pub is_standard: fn(&Pull, &str) -> bool,
 }
 
 const PAGE: usize = 20;
@@ -185,10 +187,11 @@ impl Hoyo {
 
     /// 한 쪽 조회. Ok(Err) 는 서버가 거절한 것(코드, 메시지).
     fn page(&self, ctx: &Ctx, l: &Link, pool: &str, page: usize, end: &str) -> Result<Result<Value, (i64, String)>, Fail> {
-        let url = format!(
-            "{}?{}&lang=ko-kr&{}={pool}&page={page}&size={PAGE}&end_id={end}",
-            l.base, l.query, self.type_param
-        );
+        let base = match (self.alt_api)(pool) {
+            Some(name) => l.base.replace("getGachaLog", name),
+            None => l.base.into(),
+        };
+        let url = format!("{base}?{}&lang=ko-kr&{}={pool}&page={page}&size={PAGE}&end_id={end}", l.query, self.type_param);
         let mut wait = 2000;
         for attempt in 0..5 {
             let last = attempt == 4;
@@ -233,7 +236,7 @@ impl Hoyo {
         } else {
             Tier::Low
         };
-        Some((s("uid"), Pull { id, item_id: s("item_id"), name: s("name"), kind: s("item_type"), tier, time: s("time") }))
+        Some((s("uid"), Pull { id, item_id: s("item_id"), name: s("name"), kind: s("item_type"), tier, time: s("time"), banner: String::new(), free: false }))
     }
 
     /// 살아 있는 주소를 고른다. 캐시에는 지난번 주소도 섞여 있다.
@@ -267,8 +270,8 @@ impl Provider for Hoyo {
         self.game
     }
 
-    fn is_standard(&self, p: &Pull) -> bool {
-        (self.is_standard)(p)
+    fn featured(&self, pool: &str, p: &Pull, _: &Ups) -> Option<bool> {
+        Some(!(self.is_standard)(p, pool))
     }
 
     fn collect(&self, ctx: &Ctx) -> Result<Done, Fail> {

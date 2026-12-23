@@ -33,7 +33,8 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .now .big small{font-size:27px;color:var(--dim);font-weight:400;letter-spacing:0}
 .meter{display:flex;gap:2px;height:14px;width:min(400px,100%);margin:6px 0 10px}
 .meter i{flex:1;background:#383b40;border-radius:1px}.meter i.f{background:var(--ink)}.meter i.l{background:var(--key)}
-.now p{margin:0}.now strong{font-size:16px}.sure{color:var(--key)}.dim{color:var(--dim)}
+.now p{margin:0}.now strong{font-size:16px}.hero .art.bust{height:142%;top:0;bottom:auto;right:96px;-webkit-mask:linear-gradient(90deg,#0000,#000 18%,#000 82%,#0000);mask:linear-gradient(90deg,#0000,#000 18%,#000 82%,#0000)}.strip.bust img{top:-14px}
+.sure,.spark{color:var(--key)}.free{font:700 17px var(--ko)}.dim{color:var(--dim)}
 /* 채널 */
 .ch{display:flex;background:#0c0d0e;flex:none;overflow-x:auto}
 .ch button{flex:1 0 auto;min-width:118px;padding:10px 14px 9px;border-top:3px solid transparent;color:var(--dim)}
@@ -128,18 +129,22 @@ function h(tag,a,...kids){
   for(const c of kids.flat(Infinity))if(c!=null&&c!==false&&c!=='')e.append(c);
   return e;
 }
-// 배경색: 에이전트는 속성, W-엔진은 특성
-const COLOR={zzz:{el:{200:'#e8c33a',201:'#f2683c',202:'#7fd3e6',203:'#4c9cf5',204:'#46c79a',205:'#ee5f97'},elx:'#b79be8',job:{1:'#e2574c',2:'#e9973e',3:'#a57be0',4:'#5cb98c',5:'#5b8fd6',6:'#4fb3b0',7:'#c9a35c'}}};
+// 배경색: 캐릭터는 속성(el), 장비는 종류(job). art 는 카드에 큰 그림을 쓰는 게임
+const COLOR={
+  zzz:{el:{200:'#e8c33a',201:'#f2683c',202:'#7fd3e6',203:'#4c9cf5',204:'#46c79a',205:'#ee5f97'},elx:'#b79be8',job:{1:'#e2574c',2:'#e9973e',3:'#a57be0',4:'#5cb98c',5:'#5b8fd6',6:'#4fb3b0',7:'#c9a35c'}},
+  hsr:{art:true,el:{1:'#b9b5aa',2:'#ee5b40',4:'#53b4e6',8:'#b673e6',16:'#4fc492',32:'#7a72e6',64:'#e8cb45'},job:{1:'#d8604f',2:'#4fb389',3:'#6a8fe0',4:'#e0b04e',5:'#9a74d6',6:'#6aa9c4',7:'#8dbb5a',8:'#e088b4',9:'#ee8a4a'}},
+  endfield:{art:true,el:{1:'#bcb7a8',2:'#93c348',3:'#54c5d8',4:'#e6c62c',5:'#f0713a'},job:{1:'#d9705a',2:'#c79a4b',3:'#5fa8a0',4:'#7f93d6',5:'#a983cf'}}};
 const GRAY='#8d8a80';
 const G=()=>S.games.find(g=>g.id===S.cur);
 const item=(g,id)=>g.items[id]||{};
-function color(g,id){const c=COLOR[g.id],x=item(g,id);if(!c)return GRAY;if(x.kind==='agent')return c.el[x.el]||c.elx;if(x.kind==='engine')return c.job[x.job]||GRAY;return GRAY}
+function color(g,id){const c=COLOR[g.id],x=item(g,id);if(!c)return GRAY;if(x.kind==='agent')return c.el[x.el]||c.elx||GRAY;if(x.kind==='engine')return c.job[x.job]||GRAY;return GRAY}
+const face=(g,x)=>x.kind==='agent'&&COLOR[g.id]?.art?x.art||x.icon:x.icon;
 const pic=(src,cls,alt)=>h('img',{src:'/'+src,class:cls,alt:alt||'',draggable:'false'});
 function icon(k){const s=document.createElementNS('http://www.w3.org/2000/svg','svg');s.setAttribute('viewBox','0 0 14 14');s.setAttribute('aria-hidden','true');const p=document.createElementNS(s.namespaceURI,'path');p.setAttribute('d',k==='A'?'M0 0h6v6H0zM8 0h6v6H8zM0 8h6v6H0zM8 8h6v6H8z':'M0 1h14v3H0zM0 5.5h8v3H0zM0 10h11v3H0z');s.append(p);return s}
 const num=(n,a)=>n+(a?'+':'');
 const fmt=n=>n.toLocaleString('ko-KR');
-const luck=(c,m)=>c/m<=.4?'lo':c/m>=.82?'hi':'';
-const status=t=>t.featured==null?null:t.featured?(t.guaranteed?'확정 픽업':'픽업'):'픽뚫';
+const luck=(c,m)=>!c?'':c/m<=.4?'lo':c/m>=.82?'hi':'';
+const status=t=>t.featured==null?'픽업인가요?':t.featured?(t.guaranteed?'확정 픽업':'픽업'):'픽뚫';
 const day=t=>t.slice(2,10).replaceAll('-','. ');
 
 window.receive=m=>{
@@ -177,10 +182,10 @@ const setBtn=()=>h('button',{class:'btn',id:'set','aria-expanded':String(S.menu)
 function menu(g){
   const b=!!S.busy,it=(t,f)=>h('button',{disabled:b,onclick:()=>{set({menu:false});f()}},t),has=g.pools.length>0;
   return h('div',{class:'pop'},
-    g.uids.length>0&&[h('p',{},'계정'),g.uids.map(u=>h('button',{class:u===g.uid?'cur':'',disabled:b,onclick:()=>{S.menu=false;send('account',{uid:u})}},'UID '+u)),h('hr')],
+    g.uids.length>0&&[h('p',{},'계정'),g.uids.map(u=>h('button',{class:u===g.uid?'cur':'',disabled:b,onclick:()=>{S.menu=false;send('account',{uid:u})}},g.labels[g.uids.indexOf(u)])),h('hr')],
     h('p',{},'화면 크기'),h('div',{class:'zoom'},[[0,'자동'],[100,'100%'],[125,'125%'],[150,'150%'],[175,'175%'],[200,'200%']].map(([z,t])=>h('button',{class:S.zoom===z?'cur':'','aria-pressed':String(S.zoom===z),onclick:()=>{set({zoom:z});send('zoom',{value:z})}},t))),h('hr'),
     has&&it('처음부터 전부 다시 받기',()=>sync(true)),
-    it('게임 폴더 고르기',()=>send('folder')),
+    g.folder_hint&&it('게임 폴더 고르기',()=>send('folder')),
     g.folder&&it('게임 폴더 자동으로 찾기',()=>send('auto_folder')),
     it('저장된 기록 폴더 열기',()=>send('open_records')),
     it('캐릭터 그림 새로 확인',()=>send('catalog')),
@@ -194,53 +199,54 @@ function hero(g,p){
   const t=p.tops[0],T=g.tiers[0],left=Math.max(1,p.hard-p.pity),x=t&&item(g,t.item);
   const c=t?(t.featured===false?'#5b5d61':color(g,t.item)):'#4a4d52';
   return h('section',{class:'hero',style:{'--c':c}},h('div',{class:'bg'}),
-    x?.art?pic(x.art,'art'):x?.icon?pic(x.icon,'art ic'):null,
-    h('div',{class:'now'},h('h1',{},p.name),
+    x?.art?pic(x.art,COLOR[g.id]?.art?'art bust':'art'):x?.icon?pic(x.icon,'art ic'):null,
+    h('div',{class:'now'},h('h1',{},p.name,p.banner&&h('span',{class:'dim'},' · '+p.banner)),
       h('div',{class:'big n'},num(p.pity,p.pity_at_least),h('small',{},'/ '+p.hard)),
       h('div',{class:'meter','aria-hidden':'true'},Array.from({length:p.hard/2},(_,i)=>h('i',{class:p.pity&&i===Math.min(p.hard/2,Math.ceil(p.pity/2))-1?'l':(i+1)*2<=p.pity?'f':''}))),
-      p.total?h('p',{},h('strong',{},p.pity_at_least?`늦어도 ${left}회 안에 ${T}급`:`${left}회 안에 ${T}급 확정`),p.next_sure==null?null:h('span',{class:p.next_sure?'sure':'dim'},p.next_sure?` · 다음 ${T}급은 픽업 확정`:` · 다음 ${T}급은 픽뚫 가능`)):h('p',{class:'dim'},'이 채널에는 가져온 기록이 없어요'),
+      p.total?h('p',{},h('strong',{},p.pity_at_least?`늦어도 ${left}회 안에 ${T}`:`${left}회 안에 ${T} 확정`),p.next_sure==null?null:h('span',{class:p.next_sure?'sure':'dim'},p.next_sure?` · 다음 ${T}은 픽업 확정`:` · 다음 ${T}은 픽뚫 가능`),p.spark&&h('span',{class:p.spark.done?'dim':'spark'},p.spark.done?' · 이 배너의 픽업은 얻었어요':` · 픽업 확정까지 ${p.spark.at_least?'최대 ':''}${Math.max(1,p.spark.at-p.spark.count)}회`)):h('p',{class:'dim'},'여기에는 가져온 기록이 없어요'),
       g.updated&&h('p',{class:'last'},'마지막으로 가져옴 '+new Date(g.updated*1000).toLocaleString('ko-KR',{month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}))),
-    t&&h('div',{class:'who'},`최근 ${T}급 `,h('b',{},t.name)),
+    t&&h('div',{class:'who'},`최근 ${T} `,h('b',{},t.name)),
     h('div',{class:'top'},setBtn(),goBtn()));
 }
 function body(g,p){
   const[T,M]=g.tiers;
-  if(!p.total)return h('section',{class:'body'},h('div',{class:'none'},`이 채널에서 ${g.verb}하면 여기에 ${T}급이 쌓여요.`));
+  if(!p.total)return h('section',{class:'body'},h('div',{class:'none'},`여기서 뽑으면 ${T}이 쌓여요.`));
   const st=(k,v)=>h('div',{},k,h('b',{class:'n'},v)),sw=(m,t)=>h('button',{'aria-pressed':String(S.mode===m),onclick:()=>set({mode:m,shown:240})},t);
   return h('section',{class:'body'},
-    h('div',{class:'sum'},p.avg!=null&&st(T+'급 평균',p.avg.toFixed(1)+'회'),p.tries>0&&st('픽업 성공',`${p.wins} / ${p.tries}`),st(T+'급',p.top),st(M+'급',p.mid),st('총 '+g.verb,fmt(p.total)),
-      h('div',{class:'sw'},S.mode==='top'&&h('span',{class:'seg',role:'group','aria-label':'보기 방식'},['A','B'].map(k=>h('button',{'aria-pressed':String(S.v===k),onclick:()=>{try{localStorage.setItem('view',k)}catch{}set({v:k})}},icon(k),'View '+k))),h('span',{class:'seg',role:'group','aria-label':'기록 범위'},sw('top',T+'급'),sw('log','전체 기록')))),
+    h('div',{class:'sum'},p.avg!=null&&st(T+' 평균',p.avg.toFixed(1)+'회'),p.tries>0&&st('픽업 성공',`${p.wins} / ${p.tries}`),st(T,p.top),st(M,p.mid),st('총 횟수',fmt(p.total)),
+      h('div',{class:'sw'},S.mode==='top'&&h('span',{class:'seg',role:'group','aria-label':'보기 방식'},['A','B'].map(k=>h('button',{'aria-pressed':String(S.v===k),onclick:()=>{try{localStorage.setItem('view',k)}catch{}set({v:k})}},icon(k),'View '+k))),h('span',{class:'seg',role:'group','aria-label':'기록 범위'},sw('top',T),sw('log','전체 기록')))),
     p.has_gap&&h('p',{class:'gap'},'오래 가져오지 않은 사이 서버에서 사라진 기록이 있을 수 있어요. 그 구간은 +로 표시하고 평균에서 뺐어요.'),
     S.mode==='log'?log(g,p):S.v==='A'?cards(g,p):strips(g,p));
 }
 // 픽업·픽뚫 판정. 누르면 직접 바꾸고, 바꾼 것을 다시 누르면 자동 판정으로 돌아간다
-const mark=(g,t,cls)=>t.featured==null?null:h('button',{class:cls,disabled:!!S.busy,title:t.edited?'직접 바꾼 판정이에요. 누르면 자동 판정으로 돌아가요':'판정이 틀렸다면 눌러서 바꿀 수 있어요',onclick:()=>send('mark',{uid:g.uid,id:t.id,value:t.edited?null:!t.featured})},status(t)+(t.edited?' *':''));
-const why=t=>t.at_least?'이전 기록이 남아 있지 않아 실제로는 더 많을 수 있어요':null;
+const mark=(g,p,t,cls)=>!p.featured_rule?null:h('button',{class:cls,disabled:!!S.busy,title:t.edited?'직접 바꾼 판정이에요. 누르면 자동 판정으로 돌아가요':t.featured==null?'아직 정보가 없는 배너예요. 픽업이면 눌러 주세요':'판정이 틀렸다면 눌러서 바꿀 수 있어요',onclick:()=>send('mark',{uid:g.uid,id:t.id,value:t.edited?null:!t.featured})},status(t)+(t.edited?' *':''));
+const cnt=t=>t.free?h('i',{class:'free'},'무료'):num(t.count,t.at_least);
+const why=t=>t.free?'천장에 들어가지 않는 무료 뽑기(긴급 모집)에서 나왔어요':t.at_least?'이전 기록이 남아 있지 않아 실제로는 더 많을 수 있어요':null;
 function cards(g,p){
-  return h('div',{class:'cards'},h('div',{class:'card next'},h('div',{},h('b',{class:'n'},num(p.pity,p.pity_at_least)),`다음 ${g.tiers[0]}급까지`,h('br'),'쌓는 중')),
+  return h('div',{class:'cards'},h('div',{class:'card next'},h('div',{},h('b',{class:'n'},num(p.pity,p.pity_at_least)),`다음 ${g.tiers[0]}까지`,h('br'),'쌓는 중')),
     p.tops.map(t=>{const x=item(g,t.item),off=t.featured===false;
-      return h('div',{class:`card${off?' off':''}${x.kind==='agent'?'':' eng'}`,style:off?{}:{'--c':color(g,t.item)}},x.icon?pic(x.icon):h('div',{class:'ph'},t.name[0]),mark(g,t,'tag'),
-        h('div',{class:'ft'},h('div',{},h('span',{class:'nm'},t.name),h('time',{title:t.time+' (게임 서버 시각)'},day(t.time))),h('span',{class:'ct n '+luck(t.count,p.hard),title:why(t)},num(t.count,t.at_least))))}));
+      return h('div',{class:`card${off?' off':''}${x.kind==='agent'?'':' eng'}`,style:off?{}:{'--c':color(g,t.item)}},face(g,x)?pic(face(g,x)):h('div',{class:'ph'},t.name[0]),mark(g,p,t,'tag'),
+        h('div',{class:'ft'},h('div',{},h('span',{class:'nm'},t.name),h('time',{title:t.time+' (게임 서버 시각)'+(t.banner?' · '+t.banner:'')},day(t.time))),h('span',{class:'ct n '+luck(t.count,p.hard),title:why(t)},cnt(t))))}));
 }
 function strips(g,p){
   const w=c=>Math.min(100,c/p.hard*100)+'%';
   return h('div',{},p.tops.length>0&&h('p',{class:'tip'},'띠를 잡고 오른쪽으로 당기거나 누르면 그림이 나와요.'),h('div',{class:'strips'},
-    h('div',{class:'row'},h('div',{class:'strip next',style:{width:w(p.pity)}},h('div',{class:'t'},h('b',{},`다음 ${g.tiers[0]}급`),h('span',{class:'dim'},'쌓는 중')),h('span',{class:'ct n'},num(p.pity,p.pity_at_least))),h('time',{},'지금')),
+    h('div',{class:'row'},h('div',{class:'strip next',style:{width:w(p.pity)}},h('div',{class:'t'},h('b',{},`다음 ${g.tiers[0]}`),h('span',{class:'dim'},'쌓는 중')),h('span',{class:'ct n'},num(p.pity,p.pity_at_least))),h('time',{},'지금')),
     p.tops.map(t=>{const x=item(g,t.item),off=t.featured===false,ag=x.kind==='agent',src=ag?x.art||x.icon:x.icon;
-      return h('div',{class:'row'},h('div',{class:`strip pull${off?' off':''}${ag&&x.art?'':' eng'}`,'data-p':Math.min(1,t.count/p.hard),style:off?{width:w(t.count)}:{width:w(t.count),'--c':color(g,t.item)}},
-        src?pic(src):h('div',{class:'ph'},t.name[0]),h('div',{class:'t'},h('b',{},t.name),mark(g,t,'')),h('button',{class:'ct n '+luck(t.count,p.hard),'aria-expanded':'false','aria-label':`${t.name} ${t.count}회, 그림 보기`,title:why(t)},num(t.count,t.at_least))),h('time',{class:'n',title:t.time+' (게임 서버 시각)'},day(t.time)))})));
+      return h('div',{class:'row'},h('div',{class:`strip pull${off?' off':''}${ag&&x.art?(COLOR[g.id]?.art?' bust':''):' eng'}`,'data-p':Math.min(1,t.count/p.hard),style:off?{width:w(t.count)}:{width:w(t.count),'--c':color(g,t.item)}},
+        src?pic(src):h('div',{class:'ph'},t.name[0]),h('div',{class:'t'},h('b',{},t.name),mark(g,p,t,'')),h('button',{class:'ct n '+luck(t.count,p.hard),'aria-expanded':'false','aria-label':`${t.name} ${t.free?'무료 뽑기':t.count+'회'}, 그림 보기`,title:why(t)},cnt(t))),h('time',{class:'n',title:t.time+' (게임 서버 시각)'},day(t.time)))})));
 }
 function log(g,p){
   const nm={top:g.tiers[0],mid:g.tiers[1],low:g.tiers[2]},cl={top:'S',mid:'A',low:'B'},rows=S.low?p.log:p.log.filter(r=>r[2]!=='low');
-  return h('div',{},h('label',{class:'chk'},h('input',{type:'checkbox',checked:S.low,onchange:e=>set({low:e.target.checked,shown:240})}),`${nm.low}급도 보기`),
-    h('div',{class:'log'},rows.slice(0,S.shown).map(([id,n,t,d])=>h('div',{style:{'--c':color(g,id)},title:d+' (게임 서버 시각)'},item(g,id).icon?pic(item(g,id).icon):h('s',{},n[0]),h('span',{class:cl[t]},nm[t]),h('span',{class:'nm'},n),h('time',{class:'n'},day(d))))),
+  return h('div',{},h('label',{class:'chk'},h('input',{type:'checkbox',checked:S.low,onchange:e=>set({low:e.target.checked,shown:240})}),`${nm.low}도 보기`),
+    h('div',{class:'log'},rows.slice(0,S.shown).map(([id,n,t,d])=>h('div',{style:{'--c':color(g,id)},title:d+' (게임 서버 시각)'},item(g,id).icon?pic(item(g,id).icon):h('s',{},n[0]),h('span',{class:cl[t]},nm[t].replace('급','')),h('span',{class:'nm'},n),h('time',{class:'n'},day(d))))),
     rows.length>S.shown&&h('button',{class:'more',onclick:()=>set({shown:S.shown+480})},`더 보기 (${fmt(rows.length-S.shown)}개 남음)`));
 }
 // 스트립 당기기: t 는 0(원래 길이) ~ 1(다 뽑음)
 function pull(el,t){
   const full=el.parentElement.clientWidth-106,base=Math.max(250,full*el.dataset.p),open=Math.min(full,Math.max(base,560)),e=el.classList.contains('eng'),im=el.querySelector('img');
   el._t=t;el.style.setProperty('--b',base+'px');el.style.width=base+(open-base)*t+'px';el.style.height=74+(e?70:106)*t+'px';
-  if(im){im.style.top=(e?4+6*t:-46+44*t)+'px';if(e)im.style.height=66+56*t+'px'}
+  if(im){im.style.top=(e?4+6*t:el.classList.contains('bust')?-14+12*t:-46+44*t)+'px';if(e)im.style.height=66+56*t+'px'}
   const on=t>.5;el.classList.toggle('open',on);el.querySelector('.ct').setAttribute('aria-expanded',on);
 }
 const toggle=(el,t)=>{if(t)document.querySelectorAll('.strip.open').forEach(x=>x!==el&&pull(x,0));pull(el,t)};

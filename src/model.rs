@@ -22,6 +22,20 @@ pub struct Pull {
     pub tier: Tier,
     /// 게임 서버 시각 "YYYY-MM-DD HH:MM:SS"
     pub time: String,
+    /// 어느 배너에서 뽑았는지. 천장을 배너마다 따로 세는 게임에서만 쓴다. "배너" 또는 "배너#회차"
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub banner: String,
+    /// 천장에 들어가지 않는 무료 뽑기
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub free: bool,
+}
+
+/// 배너 하나의 이름과 확률이 오른 항목(모르면 빈 글자)
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Banner {
+    pub name: String,
+    #[serde(default)]
+    pub up: String,
 }
 
 impl Pull {
@@ -49,6 +63,8 @@ pub struct Account {
     /// 픽업/픽뚫 판정을 사용자가 직접 고친 것
     #[serde(default)]
     pub overrides: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub banners: BTreeMap<String, Banner>,
 }
 
 impl Account {
@@ -86,6 +102,24 @@ pub struct Pool {
     /// 최고 등급 확정 횟수
     pub hard: u32,
     pub rule: Rule,
+    /// 배너마다 이 횟수 안에 픽업이 한 번 확정. 없으면 0
+    pub spark: u32,
+    /// 천장을 배너마다 따로 센다
+    pub per_banner: bool,
+}
+
+impl Pool {
+    pub const fn new(key: &'static str, name: &'static str, hard: u32, rule: Rule) -> Self {
+        Pool { key, name, hard, rule, spark: 0, per_banner: false }
+    }
+    pub const fn spark(mut self, n: u32) -> Self {
+        self.spark = n;
+        self
+    }
+    pub const fn per_banner(mut self) -> Self {
+        self.per_banner = true;
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,8 +143,9 @@ pub struct Game {
     /// 뽑기를 부르는 말 ("변조")
     pub verb: &'static str,
     pub accent: &'static str,
-    /// 최고/중간/나머지 등급 이름
+    /// 최고/중간/나머지 등급 이름 ("S급", "5성")
     pub tiers: [&'static str; 3],
+    /// 설치 폴더를 고를 때의 안내. 폴더가 필요 없는 게임은 빈 글자
     pub folder_hint: &'static str,
     pub steps: &'static [&'static str],
     pub pools: &'static [Pool],

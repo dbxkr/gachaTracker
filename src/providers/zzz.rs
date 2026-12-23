@@ -9,7 +9,7 @@ static GAME: Game = Game {
     glyph: "Z",
     verb: "변조",
     accent: "#d9ea3f",
-    tiers: ["S", "A", "B"],
+    tiers: ["S급", "A급", "B급"],
     folder_hint: "ZenlessZoneZero_Data 폴더가 들어 있는 게임 폴더",
     steps: &[
         "PC에서 젠레스 존 제로를 실행합니다.",
@@ -17,12 +17,12 @@ static GAME: Game = Game {
         "이 앱에서 [기록 가져오기]를 누릅니다.",
     ],
     pools: &[
-        Pool { key: "2", name: "독점 채널", hard: 90, rule: Rule::Featured },
-        Pool { key: "3", name: "W-엔진 채널", hard: 80, rule: Rule::Featured },
-        Pool { key: "102", name: "독점 재개봉", hard: 90, rule: Rule::Special },
-        Pool { key: "103", name: "W-엔진의 메아리", hard: 80, rule: Rule::Special },
-        Pool { key: "1", name: "일반 채널", hard: 90, rule: Rule::Plain },
-        Pool { key: "5", name: "Bangboo 채널", hard: 80, rule: Rule::Plain },
+        Pool::new("2", "독점 채널", 90, Rule::Featured),
+        Pool::new("3", "W-엔진 채널", 80, Rule::Featured),
+        Pool::new("102", "독점 재개봉", 90, Rule::Special),
+        Pool::new("103", "W-엔진의 메아리", 80, Rule::Special),
+        Pool::new("1", "일반 채널", 90, Rule::Plain),
+        Pool::new("5", "Bangboo 채널", 80, Rule::Plain),
     ],
 };
 
@@ -36,7 +36,7 @@ const STANDARD: &[&str] = &[
 const STANDARD_SINCE_3_1: &[&str] = &["1071", "1221", "1241", "14107", "14122", "14124"]; // 카이사르 야나기 주연 + 전용
 const V3_1: &str = "2026-07-28 18:00:00"; // 가장 이른 서버(미주)의 현지 시각 기준
 
-fn is_standard(p: &Pull) -> bool {
+fn is_standard(p: &Pull, _pool: &str) -> bool {
     let id = p.item_id.as_str();
     STANDARD.contains(&id) || (STANDARD_SINCE_3_1.contains(&id) && p.time.as_str() >= V3_1)
 }
@@ -54,6 +54,7 @@ pub static ZZZ: Hoyo = Hoyo {
     api_global: "https://public-operation-nap-sg.hoyoverse.com/common/gacha_record/api/getGachaLog",
     api_cn: "https://public-operation-nap.mihoyo.com/common/gacha_record/api/getGachaLog",
     type_param: "real_gacha_type",
+    alt_api: |_| None,
     top_rank: "4",
     mid_rank: "3",
     is_standard,

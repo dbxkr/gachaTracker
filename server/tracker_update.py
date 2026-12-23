@@ -11,8 +11,10 @@ nginx 가 그대로 내보낼 폴더를 만든다.
 서명 키는 스크립트 옆 signing.key 에 처음 한 번 만들어진다. 웹 폴더에 두지 말 것.
 지우면 새 키가 생기고, 이미 배포한 exe 는 새 자료를 거부한다.
 
-결과: version.json (파일별 sha256 + 서명), zzz.json, img/zzz/ID.png, img/zzz/art/ID.png
-끝난 상태 코드: 0 정상, 1 일부 이미지 실패(다음 실행 때 다시 시도), 2 목록 이상으로 중단
+결과: version.json (파일별 sha256 + 서명), 게임.json, img/게임/ID.png, img/게임/art/ID.png
+게임: zzz(젠레스 존 제로), hsr(붕괴: 스타레일), endfield(명일방주: 엔드필드)
+한 게임의 목록이 이상하면 그 게임만 건너뛰고 기존 파일을 그대로 둔다.
+끝난 상태 코드: 0 정상, 1 일부 이미지 실패(다음 실행 때 다시 시도), 2 목록을 못 쓴 게임이 있음
 """
 import argparse
 import base64
@@ -27,11 +29,18 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-LIST_URL = "https://starward-static.scighost.com/game-assets/zzz/gacha/ZZZGachaInfo.nap_global.ko-kr.json"
-ART_URL = "https://act-webstatic.hoyoverse.com/game_record/zzzv2/role_vertical_painting/role_vertical_painting_%d.png"
-IMAGE_HOST = "act-webstatic.hoyoverse.com"  # 이미지는 호요버스 CDN 에서만 받는다
 MAX_LIST, MAX_IMAGE = 5 * 1024 * 1024, 8 * 1024 * 1024
-RANK = {4: "S", 3: "A", 2: "B"}
+HOYO = "https://act-webstatic.hoyoverse.com/"  # 호요버스 CDN
+
+ZZZ_LIST = "https://starward-static.scighost.com/game-assets/zzz/gacha/ZZZGachaInfo.nap_global.ko-kr.json"
+ZZZ_ART = HOYO + "game_record/zzzv2/role_vertical_painting/role_vertical_painting_%s.png"
+
+HSR_LIST = "https://sg-public-api.hoyolab.com/event/rpgcalc/%s/list?game=hkrpg&lang=ko-kr&tab_from=TabAll&page=%d&size=100"
+HSR_ART = "https://raw.githubusercontent.com/Mar-7th/StarRailRes/master/image/character_preview/%s.png"
+
+EF_REPO = "https://raw.githubusercontent.com/baguspangestu/headhunt/main/"
+EF_ELEMENT = {"physical": 1, "natural": 2, "cryst": 3, "pulse": 4, "fire": 5}
+EF_WEAPON = {"sword": 1, "claymores": 2, "lance": 3, "pistol": 4, "wand": 5}
 
 
 class Missing(Exception):
@@ -62,40 +71,98 @@ def fetch(url, limit):
         time.sleep(3)
 
 
-def kind_of(i):
-    if 1000 <= i < 2000:
-        return "agent"
-    if 12000 <= i < 15000:
-        return "engine"
-    if 50000 <= i < 60000:
-        return "bangboo"
-    return "other"
-
-
 def num(v):
-    return v if type(v) is int and 0 <= v < 100000 else 0
+    try:
+        v = int(v)
+    except (TypeError, ValueError):
+        return 0
+    return v if 0 <= v < 100000 else 0
 
 
-def parse(raw):
-    """받은 목록을 검사하고 우리 형식으로 바꾼다. 이상하면 ValueError."""
-    doc = json.loads(raw.decode("utf-8"))
+def fetch_json(url):
+    return json.loads(fetch(url, MAX_LIST).decode("utf-8"))
+
+
+# 게임마다 목록을 받아 (항목, 덧붙일 자료) 로 돌려준다.
+# 항목: {id: name, rank, kind(agent 캐릭터 / engine 장비 / 그 밖), el 속성, job 장비 종류, icon 주소, art 주소}
+
+def zzz():
+    doc = fetch_json(ZZZ_LIST)
     if doc.get("retcode") != 0 or doc["data"].get("lang") != "ko-kr":
         raise ValueError("한국어 목록이 아님")
     out = {}
     for x in doc["data"]["list"]:
-        i, name, icon = x["id"], x["name"], x.get("icon") or ""
-        if type(i) is not int or not 0 < i < 10 ** 9:
+        i = x["id"]
+        if type(i) is not int:
+            raise ValueError("이상한 id: %r" % (i,))
+        kind = "agent" if 1000 <= i < 2000 else "engine" if 12000 <= i < 15000 else "bangboo" if 50000 <= i < 60000 else "other"
+        out[str(i)] = {"name": x["name"], "rank": {4: "S", 3: "A", 2: "B"}.get(x.get("rarity"), "?"), "kind": kind,
+                       "el": num(x.get("element_type")), "job": num(x.get("profession")),
+                       "icon": x.get("icon") or "", "art": ZZZ_ART % i if kind == "agent" else ""}
+    return out, {}
+
+
+def hsr():
+    out = {}
+    for what, kind, icon in (("avatar", "agent", "icon_url"), ("equipment", "engine", "item_url")):
+        for page in range(1, 11):
+            doc = fetch_json(HSR_LIST % (what, page))
+            if doc.get("retcode") != 0:
+                raise ValueError("%s 목록 오류 %r" % (what, doc.get("retcode")))
+            rows = doc["data"]["list"]
+            for x in rows:
+                i = str(x["item_id"])
+                out[i] = {"name": x["item_name"], "rank": str(num(x.get("rarity"))), "kind": kind,
+                          "el": num(x.get("damage_type")), "job": num(x.get("avatar_base_type")),
+                          "icon": x.get(icon) or "", "art": HSR_ART % i if kind == "agent" else ""}
+            if len(rows) < 100:
+                break
+    return out, {}
+
+
+def endfield():
+    get = lambda name: fetch_json(EF_REPO + "src/data/%s/ko.json" % name)
+    pic = lambda h: EF_REPO + "public/assets/%s.png" % h if h else ""
+    tail = lambda x, k: str(x.get(k) or "").rsplit("_", 1)[-1]
+    small = get("tracker/catalogs")
+    out = {}
+    for x in get("operators"):
+        i = x["id"]
+        out[i] = {"name": x["name"], "rank": tail(x, "rarityId"), "kind": "agent", "el": EF_ELEMENT.get(tail(x, "elementId"), 0),
+                  "job": 0, "icon": pic((small.get(i) or {}).get("icon") or x.get("avatar")), "art": pic(x.get("avatar"))}
+    for x in get("weapons"):
+        out[x["id"]] = {"name": x["name"], "rank": tail(x, "rarityId"), "kind": "engine", "el": 0,
+                        "job": EF_WEAPON.get(tail(x, "HeadhuntTypeId"), 0), "icon": pic(x.get("icon")), "art": ""}
+    # 배너마다 확률이 오른 항목. 지난 배너는 게임 서버가 더는 알려 주지 않는다.
+    ups = {k: v["rateup"] for k, v in get("tracker/banners").items() if v.get("rateup")}
+    for k, v in ups.items():
+        if not re.match(r"[a-z0-9_]{1,40}$", k) or v not in out:
+            raise ValueError("이상한 배너: %r" % (k,))
+    return out, {"pools": ups}
+
+
+# id 형식, 최소 항목 수, 이미지를 받아도 되는 주소
+GAMES = {
+    "zzz": (zzz, r"[0-9]{1,9}$", 100, (HOYO,)),
+    "hsr": (hsr, r"[0-9]{1,9}$", 150, (HOYO, HSR_ART.split("%")[0])),
+    "endfield": (endfield, r"(chr|wpn)_[a-z0-9_]{1,36}$", 80, (EF_REPO + "public/assets/",)),
+}
+
+
+def check(items, id_form, least, hosts):
+    """받은 목록이 이상하면 ValueError. 이상한 자료로 기존 것을 덮어쓰지 않기 위해."""
+    for i, x in items.items():
+        name = x["name"]
+        if not re.match(id_form, i):
             raise ValueError("이상한 id: %r" % (i,))
         if not isinstance(name, str) or not name.strip() or len(name) > 60 or re.search(r"[\x00-\x1f<>]", name):
             raise ValueError("이상한 이름: %r" % (name,))
-        u = urllib.parse.urlsplit(icon)
-        if icon and (u.scheme != "https" or u.netloc != IMAGE_HOST):
-            raise ValueError("허용하지 않은 이미지 주소: %s" % icon)
-        out[i] = {"name": name.strip(), "rank": RANK.get(x.get("rarity"), "?"), "kind": kind_of(i), "icon": icon,
-                  "el": num(x.get("element_type")), "job": num(x.get("profession"))}
-    if len(out) < 100:
-        raise ValueError("목록이 너무 짧음 (%d개)" % len(out))
-    return out
+        x["name"] = name.strip()
+        for u in (x["icon"], x["art"]):
+            if u and not (any(u.startswith(h) for h in hosts) and re.match(r"https://[A-Za-z0-9._/-]+$", u) and ".." not in u):
+                raise ValueError("허용하지 않은 이미지 주소: %s" % u)
+    if len(items) < least:
+        raise ValueError("목록이 너무 짧음 (%d개)" % len(items))
 
 
 def load(path, default):
@@ -154,29 +221,37 @@ def main(argv=None):
     a = ap.parse_args(argv)
     at = lambda rel: os.path.join(a.out, *rel.split("/"))
 
-    old = load(at("zzz.json"), {"items": {}})["items"]
     manifest, old_key = read_manifest(at("version.json"))
-    try:
-        items = parse(fetch(LIST_URL, MAX_LIST))
-        if len(items) < len(old) * 0.9:
-            raise ValueError("항목이 갑자기 줄어듦 (%d개 -> %d개)" % (len(old), len(items)))
-    except Exception as e:
-        print("중단: 목록을 쓸 수 없어요. 기존 파일은 그대로예요. (%s: %s)" % (type(e).__name__, e))
-        return 2
-
-    for i in sorted(items):
-        n, o = items[i], old.get(str(i))
-        if o is None:
-            if old:
-                print("추가   %d %s (%s급)" % (i, n["name"], n["rank"]))
-        elif (o["name"], o["rank"]) != (n["name"], n["rank"]):
-            print("변경   %d %s/%s -> %s/%s" % (i, o["name"], o["rank"], n["name"], n["rank"]))
-    for i in old:
-        if int(i) not in items:
-            print("목록에서 빠짐 (기존 자료 유지) %s %s" % (i, old[i]["name"]))
+    order = lambda i: (int(i), "") if i.isdigit() else (0, i)
+    olds, news, broken = {}, {}, False
+    for g, (source, id_form, least, hosts) in GAMES.items():
+        old = olds[g] = load(at(g + ".json"), {"items": {}})["items"]
+        try:
+            items, extra = source()
+            check(items, id_form, least, hosts)
+            if len(items) < len(old) * 0.9:
+                raise ValueError("항목이 갑자기 줄어듦 (%d개 -> %d개)" % (len(old), len(items)))
+        except Exception as e:
+            broken = True
+            print("건너뜀 %s: 목록을 쓸 수 없어요. 기존 파일은 그대로예요. (%s: %s)" % (g, type(e).__name__, e))
+            continue
+        news[g] = (items, extra)
+        for i in sorted(items, key=order):
+            n, o = items[i], old.get(i)
+            if o is None:
+                if old:
+                    print("추가   %s %s %s (%s)" % (g, i, n["name"], n["rank"]))
+            elif (o["name"], o["rank"]) != (n["name"], n["rank"]):
+                print("변경   %s %s %s/%s -> %s/%s" % (g, i, o["name"], o["rank"], n["name"], n["rank"]))
+        for i in old:
+            if i not in items:
+                print("목록에서 빠짐 (기존 자료 유지) %s %s %s" % (g, i, old[i]["name"]))
+        print("%s 목록 %d개 확인" % (g, len(items)))
     if a.dry_run:
-        print("목록 %d개 확인. --dry-run 이라 저장하지 않았어요." % len(items))
-        return 0
+        print("--dry-run 이라 저장하지 않았어요.")
+        return 2 if broken else 0
+    if not news:
+        return 2
 
     try:
         pub = public_key(a.key)
@@ -184,7 +259,6 @@ def main(argv=None):
         print("중단: 서명 키를 쓸 수 없어요. 기존 파일은 그대로예요. (%s)" % e)
         return 2
 
-    files, result = {}, {k: v for k, v in old.items() if int(k) not in items}
     got = failed = 0
 
     def image(rel, url, before):
@@ -197,6 +271,10 @@ def main(argv=None):
             data = fetch(url, MAX_IMAGE)
             if not data.startswith(b"\x89PNG\r\n\x1a\n"):
                 raise ValueError("PNG 가 아님")
+            # 파일 이름이 내용의 해시인 곳은 내용까지 맞는지 본다
+            want = re.search(r"/([0-9a-f]{64})\.png$", url)
+            if want and hashlib.sha256(data).hexdigest() != want.group(1):
+                raise ValueError("내용이 이름과 다름")
             write(at(rel), data)
             got += 1
             if got % 25 == 0:
@@ -210,31 +288,36 @@ def main(argv=None):
             print("이미지 실패 %s (%s: %s)" % (rel, type(e).__name__, e))
             return rel if have else None
 
-    for i, n in sorted(items.items()):
-        o = old.get(str(i), {})
-        rec = {k: n[k] for k in ("name", "rank", "kind", "el", "job")}
-        if n["icon"]:
-            miss = failed
-            rec["icon"] = image("img/zzz/%d.png" % i, n["icon"], o.get("icon_src"))
-            # 실패한 것은 주소를 남기지 않아 다음 실행 때 다시 받는다
-            rec["icon_src"] = n["icon"] if failed == miss and rec["icon"] else None
-        if n["kind"] == "agent":
-            url, miss = ART_URL % i, failed
-            rec["art"] = image("img/zzz/art/%d.png" % i, url, o.get("art_src"))
-            rec["art_src"] = url if failed == miss and rec["art"] else None
-        result[str(i)] = {k: v for k, v in rec.items() if v is not None}
-
-    body = dump({"game": "zzz", "lang": "ko-kr", "items": result})
-    files["zzz.json"] = hashlib.sha256(body).hexdigest()
-    for r in result.values():
-        for rel in (r.get("icon"), r.get("art")):
-            if rel and os.path.exists(at(rel)):
-                with open(at(rel), "rb") as f:
-                    files[rel] = hashlib.sha256(f.read()).hexdigest()
+    # 이번에 목록을 못 쓴 게임의 파일은 지난번 것을 그대로 싣는다
+    game_of = lambda rel: rel.split("/")[1] if rel.startswith("img/") else rel[:-5]
+    files = {rel: h for rel, h in manifest["files"].items() if game_of(rel) not in news}
+    bodies, count = {}, 0
+    for g, (items, extra) in news.items():
+        old = olds[g]
+        result = {k: v for k, v in old.items() if k not in items}
+        for i in sorted(items, key=order):
+            n, o = items[i], old.get(i, {})
+            rec = {k: n[k] for k in ("name", "rank", "kind", "el", "job")}
+            for what, rel in (("icon", "img/%s/%s.png" % (g, i)), ("art", "img/%s/art/%s.png" % (g, i))):
+                if n[what]:
+                    miss = failed
+                    rec[what] = image(rel, n[what], o.get(what + "_src"))
+                    # 실패한 것은 주소를 남기지 않아 다음 실행 때 다시 받는다
+                    rec[what + "_src"] = n[what] if failed == miss and rec[what] else None
+            result[i] = {k: v for k, v in rec.items() if v is not None}
+        count += len(result)
+        bodies[g] = dump(dict(extra, game=g, lang="ko-kr", items=result))
+        files[g + ".json"] = hashlib.sha256(bodies[g]).hexdigest()
+        for r in result.values():
+            for rel in (r.get("icon"), r.get("art")):
+                if rel and os.path.exists(at(rel)):
+                    with open(at(rel), "rb") as f:
+                        files[rel] = hashlib.sha256(f.read()).hexdigest()
 
     # 목록 파일은 맨 마지막에 바꾼다
     if files != manifest["files"] or old_key != pub:
-        write(at("zzz.json"), body)
+        for g, body in bodies.items():
+            write(at(g + ".json"), body)
         manifest = {"version": manifest["version"] + 1, "updated": int(time.time()), "files": files}
         text = dump(manifest)
         sig = openssl("dgst", "-sha256", "-sign", a.key, data=text)
@@ -243,10 +326,10 @@ def main(argv=None):
         print("버전 %d 로 갱신" % manifest["version"], end="")
     else:
         print("바뀐 것 없음, 버전 %d" % manifest["version"], end="")
-    size = sum(os.path.getsize(at(p)) for p in files)
+    size = sum(os.path.getsize(at(p)) for p in files if os.path.exists(at(p)))
     print(": 항목 %d개, 이미지 %d장(새로 받음 %d, 실패 %d), 전체 %.1fMB"
-          % (len(result), len(files) - 1, got, failed, size / 1048576))
-    return 1 if failed else 0
+          % (count, sum(p.endswith(".png") for p in files), got, failed, size / 1048576))
+    return 2 if broken else 1 if failed else 0
 
 
 if __name__ == "__main__":

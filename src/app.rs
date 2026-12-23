@@ -82,6 +82,11 @@ fn game_ids() -> Vec<&'static str> {
     providers::all().iter().map(|p| p.game().id).collect()
 }
 
+/// 그림을 받을 게임: 기록이 있는 게임만. 안 하는 게임의 그림까지 받지 않는다.
+fn used_games(store: &Store) -> Vec<&'static str> {
+    game_ids().into_iter().filter(|g| !store.accounts(g).is_empty()).collect()
+}
+
 /// 문제를 알려 줄 때 쓰는 기록. 조회 주소, 임시 키, UID 는 적지 않는다.
 fn log(root: &std::path::Path, text: &str) {
     use std::io::Write;
@@ -142,8 +147,20 @@ impl App {
         let me = self.clone();
         std::thread::spawn(move || {
             let data = me.store.root.join("data");
-            let first = !catalog::has_data(&data);
-            let r = catalog::update(&Static::new(), &data, &game_ids(), &|| me.refresh(None));
+            let mut games = used_games(&me.store);
+            let first = games.iter().any(|g| !data.join(format!("{g}.json")).is_file());
+            let r = loop {
+                if games.is_empty() {
+                    break Ok(catalog::Report::default());
+                }
+                let r = catalog::update(&Static::new(), &data, &games, &|| me.refresh(None));
+                // 받는 사이에 새 게임의 기록이 생겼으면 이어서 받는다
+                let now = used_games(&me.store);
+                if r.is_err() || now == games {
+                    break r;
+                }
+                games = now;
+            };
             me.catalog_busy.store(false, Ordering::SeqCst);
             me.log(&format!("그림 자료: {r:?}"));
             match r {
@@ -164,7 +181,7 @@ impl App {
         });
     }
 
-    fn sync(&self, game: &str, full: bool) {
+    fn sync(self: &Arc<Self>, game: &str, full: bool) {
         let Some(p) = providers::find(game) else { return };
         let cfg = self.store.config();
         let r = p.collect(&Ctx {
@@ -186,6 +203,9 @@ impl App {
                 match d.warning {
                     Some(w) => self.note("bad", format!("{msg} 다만 {w}")),
                     None => self.note("good", msg),
+                }
+                if !self.store.root.join("data").join(format!("{game}.json")).is_file() {
+                    self.update_catalog(false);
                 }
             }
             Err(e) => {

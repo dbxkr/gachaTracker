@@ -71,7 +71,7 @@ fn run(e: &Env, f: &Fake, full: bool) -> Result<Done, Fail> {
 }
 fn s2(e: &Env) -> crate::stats::PoolStats {
     let a = e.store.load("zzz", "1300000001").unwrap().unwrap();
-    pool_stats(&ZZZ.game.pools[0], &a, &|p| ZZZ.is_standard(p))
+    pool_stats(&ZZZ.game.pools[0], &a, &|p| ZZZ.featured("2", p, &Ups::new()))
 }
 
 #[test]
@@ -166,10 +166,11 @@ fn expired_and_missing_links() {
 
 #[test]
 fn standard_list_changes_in_3_1() {
-    let p = |id: &str, t: &str| Pull { id: "1".into(), item_id: id.into(), name: String::new(), kind: String::new(), tier: Tier::Top, time: t.into() };
-    assert!(!ZZZ.is_standard(&p("1071", "2024-10-01 12:00:00")));
-    assert!(ZZZ.is_standard(&p("1071", "2026-08-01 12:00:00")));
-    assert!(ZZZ.is_standard(&p("1021", "2024-10-01 12:00:00")));
+    let p = |id: &str, t: &str| Pull { id: "1".into(), item_id: id.into(), name: String::new(), kind: String::new(), tier: Tier::Top, time: t.into(), banner: String::new(), free: false };
+    let std_ = |k: &str, p: &Pull| ZZZ.featured(k, p, &Ups::new()) == Some(false);
+    assert!(!std_("2", &p("1071", "2024-10-01 12:00:00")));
+    assert!(std_("2", &p("1071", "2026-08-01 12:00:00")));
+    assert!(std_("2", &p("1021", "2024-10-01 12:00:00")));
 }
 
 #[test]
@@ -197,4 +198,33 @@ fn broken_file_is_kept() {
     fs::write(d.join("1300000001.json"), "{깨짐").unwrap();
     assert!(e.store.load("zzz", "1300000001").is_err());
     assert!(e.store.load("zzz", "../x").is_err());
+}
+
+#[test]
+fn star_rail_uses_its_own_addresses() {
+    use super::super::hsr::HSR;
+    struct Rec(RefCell<Vec<String>>);
+    impl Http for Rec {
+        fn pause(&self, _: u64) {}
+        fn get(&self, url: &str) -> Result<String, String> {
+            self.0.borrow_mut().push(url.into());
+            let list = if q(url, "end_id") == "0" && q(url, "gacha_type") == "21" {
+                vec![serde_json::json!({"uid":"800000001","id":"1700000000000000001","item_id":"1014","name":"세이버","item_type":"캐릭터","rank_type":"5","time":"2025-07-12 10:00:00"})]
+            } else { vec![] };
+            Ok(serde_json::json!({"retcode":0,"data":{"region":"prod_official_asia","list":list}}).to_string())
+        }
+    }
+    let e = env("hsr", b"");
+    let c = e.dir.join("sr/StarRail_Data/webCaches/2.1/Cache/Cache_Data");
+    fs::create_dir_all(&c).unwrap();
+    fs::write(c.join("data_2"), b"\0https://public-operation-hkrpg-sg.hoyoverse.com/common/hkrpg_gacha_record/api/getGachaLog?authkey_ver=1&authkey=K&default_gacha_type=11&gacha_type=11&page=1&size=5&end_id=0\0").unwrap();
+    let r = Rec(Default::default());
+    let d = HSR.collect(&Ctx { http: &r, store: &e.store, folder: Some(e.dir.join("sr")), home: e.dir.clone(), full: false, now: 5, progress: &|_| {} }).unwrap();
+    assert_eq!((d.uid.as_str(), d.added, d.warning), ("800000001", 1, None));
+    let base = "https://public-operation-hkrpg-sg.hoyoverse.com/common/hkrpg_gacha_record/api/";
+    for u in r.0.borrow().iter() {
+        let want = if ["21", "22"].contains(&q(u, "gacha_type")) { "getLdGachaLog?" } else { "getGachaLog?" };
+        assert!(u.strip_prefix(base).unwrap().starts_with(want), "{want}");
+        assert_eq!(u.matches("&gacha_type=").count(), 1);
+    }
 }

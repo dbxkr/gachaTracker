@@ -16,8 +16,15 @@ fn game(store: &Store, p: &dyn Provider) -> Value {
         error = Some(e);
         None
     }));
+    let data = store.root.join("data");
+    // 자료 서버의 배너 정보 위에, 게임 서버에서 직접 확인한 것을 덮는다
+    let mut ups = catalog::ups(&data, g.id);
+    if let Some(a) = &acc {
+        ups.extend(a.banners.iter().filter(|x| !x.1.up.is_empty()).map(|(k, b)| (k.clone(), b.up.clone())));
+    }
+    let ups = &ups;
     let pools: Vec<Value> = acc.iter().flat_map(|a| g.pools.iter().map(move |pool| {
-        let mut v = serde_json::to_value(pool_stats(pool, a, &|x| p.is_standard(x))).unwrap();
+        let mut v = serde_json::to_value(pool_stats(pool, a, &|x| p.featured(pool.key, x, ups))).unwrap();
         v["featured_rule"] = json!(pool.rule != Rule::Plain);
         v["coin_rule"] = json!(pool.rule == Rule::Featured);
         // 전체 기록 (최신순): [아이템 id, 이름, 등급, 시각]
@@ -27,11 +34,11 @@ fn game(store: &Store, p: &dyn Provider) -> Value {
     })).collect();
     let used = acc.iter().flat_map(|a| a.pulls.values().flatten()).map(|p| p.item_id.as_str()).collect();
     json!({
-        "items": catalog::items(&store.root.join("data"), g.id, &used),
+        "items": catalog::items(&data, g.id, &used),
         "id": g.id, "name": g.name, "short": g.short, "glyph": g.glyph, "verb": g.verb, "accent": g.accent, "tiers": g.tiers,
         "steps": g.steps, "folder_hint": g.folder_hint,
         "folder": cfg.folders.get(g.id),
-        "uids": uids, "uid": uid, "error": error,
+        "uids": uids, "labels": uids.iter().map(|u| p.account_label(u)).collect::<Vec<_>>(), "uid": uid, "error": error,
         "updated": acc.as_ref().map(|a| a.updated).filter(|t| *t > 0),
         "pools": pools,
     })
