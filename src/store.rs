@@ -16,6 +16,9 @@ pub struct Config {
     /// 게임별로 사용자가 직접 고른 설치 폴더
     #[serde(default)]
     pub folders: BTreeMap<String, String>,
+    /// 화면 배율(%). 0 이면 창 크기에 맞춰 자동
+    #[serde(default)]
+    pub zoom: u32,
     /// 게임별 마지막으로 본 UID
     #[serde(default)]
     pub last_uid: BTreeMap<String, String>,

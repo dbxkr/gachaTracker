@@ -13,6 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::platform::windows::IconExtWindows;
 use tao::window::WindowBuilder;
 use wry::{NewWindowResponse, WebContext, WebViewBuilder};
 
@@ -206,7 +207,7 @@ impl App {
         let cmd = s("cmd");
         if cmd == "ready" {
             self.log("화면 준비됨");
-            self.send(json!({"type": "about", "version": update::CURRENT}));
+            self.send(json!({"type": "about", "version": update::CURRENT, "zoom": self.store.config().zoom}));
             self.refresh(None);
             self.check_update();
             return self.update_catalog(false);
@@ -215,6 +216,13 @@ impl App {
             if let Some(v) = *self.newer.lock().unwrap() {
                 let _ = std::process::Command::new("explorer.exe").arg(v.page()).spawn();
             }
+            return;
+        }
+        if cmd == "zoom" {
+            let mut c = self.store.config();
+            c.zoom = m["value"].as_u64().filter(|z| (100..=200).contains(z)).unwrap_or(0) as u32;
+            let _ = self.store.save_config(&c);
+            self.send(json!({"type": "zoom"}));
             return;
         }
         if cmd == "open_log" {
@@ -301,6 +309,14 @@ impl App {
     }
 }
 
+/// 자동 배율: 기준 크기(1440x820)보다 창이 크면 그만큼 키운다.
+fn zoom_for(setting: u32, width: f64, height: f64) -> f64 {
+    if setting > 0 {
+        return setting as f64 / 100.0;
+    }
+    ((width / 1440.0).min(height / 820.0).clamp(1.0, 2.0) * 20.0).round() / 20.0
+}
+
 fn fatal(text: &str) -> ! {
     if let Some(d) = std::env::var_os("LOCALAPPDATA") {
         log(&PathBuf::from(d).join("GachaTracker"), &format!("실행 중단: {text}"));
@@ -343,6 +359,7 @@ pub fn run() {
         .with_inner_size(LogicalSize::new(1120.0, 800.0))
         .with_min_inner_size(LogicalSize::new(780.0, 560.0))
         .with_background_color((20, 21, 23, 255))
+        .with_window_icon(tao::window::Icon::from_resource(1, None).ok())
         .build(&event_loop)
         .unwrap_or_else(|e| fatal(&format!("창을 만들지 못했어요.\n{e}")));
 
@@ -379,9 +396,28 @@ pub fn run() {
             "화면을 띄우지 못했어요.\nMicrosoft Edge WebView2 런타임이 설치되어 있는지 확인해 주세요.\n\n{e}"
         )));
 
+    let mut zoomed = 0.0;
+    let mut fit = move |webview: &wry::WebView, window: &tao::window::Window, setting: u32| {
+        let s = window.inner_size().to_logical::<f64>(window.scale_factor());
+        let z = zoom_for(setting, s.width, s.height);
+        // 최소화하면 크기가 0 으로 온다
+        if s.width > 0.0 && z != zoomed && webview.zoom(z).is_ok() {
+            zoomed = z;
+        }
+    };
+    let mut setting = app.store.config().zoom;
+    fit(&webview, &window, setting);
+
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            Event::UserEvent(v) if v["type"] == "zoom" => {
+                setting = app.store.config().zoom;
+                fit(&webview, &window, setting);
+            }
+            Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. } => {
+                fit(&webview, &window, setting);
+            }
             Event::UserEvent(v) => {
                 let _ = webview.evaluate_script(&format!("window.receive({v})"));
             }
