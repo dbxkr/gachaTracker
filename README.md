@@ -1,0 +1,53 @@
+# GachaTracker
+
+젠레스 존 제로의 변조 기록을 내 PC에 모아 천장과 픽뚫을 보여 주는 Windows 앱입니다. 게임은 계속 추가할 예정이에요.
+
+> 개발 중이에요. 첫 배포는 0.3.0부터이고, 나오면 [Releases](https://github.com/dbxkr/gachaTracker/releases/latest)에서 받을 수 있어요.
+
+## 쓰는 법
+
+1. `GachaTracker.exe`를 받아 실행합니다. 설치는 필요 없어요.
+2. PC에서 게임을 켜고 변조 기록 화면을 연 뒤 목록이 뜰 때까지 기다립니다.
+3. 앱에서 **기록 가져오기**를 누릅니다.
+
+서명이 없는 앱이라 "Windows의 PC 보호" 창이 뜰 수 있어요. **추가 정보 → 실행**을 누르면 됩니다. 화면을 그리는 데 Microsoft Edge WebView2가 필요한데, 윈도우 11에는 기본으로 들어 있어요.
+
+## 무엇을 하고, 무엇을 안 하나요
+
+- 게임 안 기록 화면이 남긴 웹 캐시에서 조회 주소를 찾아, 호요버스 서버에서 기록을 직접 받습니다.
+- 비밀번호를 묻지 않고, 게임 프로세스나 메모리를 건드리지 않습니다.
+- 조회에 쓰는 임시 키(authkey)는 저장하지 않고, 호요버스 말고는 어디에도 보내지 않습니다.
+- 기록은 내 PC의 `%LOCALAPPDATA%\GachaTracker\records`에만 저장됩니다.
+- 캐릭터 이름과 그림은 개발자의 개인 서버에서 받기만 합니다. 받은 자료는 서명과 해시로 확인합니다.
+
+비공식 도구이며 호요버스와 관련이 없습니다. 게임 이름과 그림의 권리는 호요버스에 있어요.
+
+## 개발
+
+`x86_64-pc-windows-gnu` 타깃과 mingw-w64가 필요합니다.
+
+    cargo test
+    cargo build --release --target x86_64-pc-windows-gnu
+
+| 위치 | 내용 |
+|---|---|
+| `src/providers/` | 게임별 기록 수집 |
+| `src/stats.rs` | 천장·픽업 계산 |
+| `src/catalog.rs` | 캐릭터 이름·그림 받기 |
+| `ui/index.html` | 화면 |
+| `server/tracker_update.py` | 자료 서버 갱신 스크립트 |
+
+**게임 추가**
+- 호요버스 게임: `src/providers/zzz.rs`를 본떠 `Hoyo` 값을 만들고 `providers/mod.rs`의 `ALL`에 넣습니다.
+- 그 밖의 게임: `Provider`를 구현한 파일을 만들고 `ALL`에 넣습니다. 탭, 통계, 저장은 그대로 씁니다.
+- 배경색은 `ui/index.html`의 `COLOR`에, 픽뚫 목록은 `zzz.rs`의 `STANDARD`에 있습니다.
+
+**자료 서버**
+- `server/tracker_update.py`를 크론으로 돌립니다. 옆에 생기는 `signing.key`는 지우거나 공개하면 안 됩니다.
+- 앱은 처음 받은 공개 키를 기억합니다. 배포용은 `catalog.rs`의 `PINNED_KEY`에 `version.json`의 `key` 값을 넣고 빌드합니다.
+
+## 출처
+
+- 한국어 이름과 그림 주소: [Starward](https://github.com/Scighost/Starward)가 공개한 목록
+- `vendor/webview2-com-sys`: [webview2-rs](https://github.com/wravery/webview2-rs)(MIT)를 고친 사본
+- `assets/WebView2Loader.dll`: Microsoft WebView2 SDK

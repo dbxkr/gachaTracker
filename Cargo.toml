@@ -1,0 +1,32 @@
+[package]
+name = "gachatracker"
+version = "0.2.0"
+edition = "2021"
+
+[[bin]]
+name = "GachaTracker"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+sha2 = "0.10"
+p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }
+
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls"] }
+wry = "0.58"
+tao = "0.38"
+rfd = { version = "0.18", default-features = false }
+webview2-com-sys = "0.39"
+
+[patch.crates-io]
+webview2-com-sys = { path = "vendor/webview2-com-sys" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
