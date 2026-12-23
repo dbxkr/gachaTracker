@@ -51,12 +51,13 @@ AK_CLASS = {"PIONEER": 1, "WARRIOR": 2, "TANK": 3, "SNIPER": 4, "CASTER": 5, "ME
 
 # 화면 위쪽에 넣는 게임 로고. 앞의 주소부터 시도한다.
 # 스크립트 옆 logos/게임.png 가 있으면 그 파일을 대신 쓴다.
+OURS = "https://raw.githubusercontent.com/dbxkr/gachaTracker/main/server/logos/"
 COMMONS = "https://upload.wikimedia.org/wikipedia/commons/thumb/"
 LOGOS = {
-    "zzz": ["https://fastcdn.hoyoverse.com/static-resource-v2/2026/04/09/6984626f5bed2cca82260323b1bb9297_7989838672192431088.png"],
+    "zzz": [OURS + "zzz.png"],
     "hsr": ["https://raw.githubusercontent.com/Mar-7th/StarRailRes/master/icon/logo/kr.png"],
     "endfield": [COMMONS + "d/de/Arknights_Endfield_logo.svg/%dpx-Arknights_Endfield_logo.svg.png" % n for n in (960, 500)],
-    "arknights": [COMMONS + "5/50/Arknights_English_Release_Logo.svg/%dpx-Arknights_English_Release_Logo.svg.png" % n for n in (960, 500)],
+    "arknights": [OURS + "arknights.png"],
 }
 
 

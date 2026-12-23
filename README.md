@@ -64,6 +64,6 @@
 - 스타레일 이름과 아이콘: HoYoLAB 육성 계산기, 큰 그림: [StarRailRes](https://github.com/Mar-7th/StarRailRes)
 - 엔드필드 이름, 그림, 배너 정보: [Headhunt](https://github.com/baguspangestu/headhunt)(MIT). 조회 방식은 [endfield-gacha-tracker](https://github.com/Laily6026/endfield-gacha-tracker)도 참고했습니다
 - 명일방주 이름: [ArknightsGamedata](https://github.com/ArknightsAssets/ArknightsGamedata), 그림: [ArknightsGameResource](https://github.com/yuanyan3060/ArknightsGameResource). 조회 방식은 [Arknights-Global-Gacha-Helper-App](https://github.com/arknights-gacha/Arknights-Global-Gacha-Helper-App)을 참고했습니다
-- 게임 로고: HoYoPlay, StarRailRes, [Wikimedia Commons](https://commons.wikimedia.org/). 각 로고는 해당 회사의 상표입니다. 자료 서버의 `logos/게임.png`로 바꿀 수 있습니다
+- 게임 로고: 젠레스 존 제로 시작 화면([이미지 출처](https://www.postype.com/@allofstar/post/18623196)), [명일방주 한국 공식 사이트](https://www.arknights.kr/), StarRailRes, [Wikimedia Commons](https://commons.wikimedia.org/). 각 로고는 해당 회사의 상표입니다. 자료 서버의 `logos/게임.png`로 바꿀 수 있습니다
 - `vendor/webview2-com-sys`: [webview2-rs](https://github.com/wravery/webview2-rs)(MIT)를 고친 사본
 - `assets/WebView2Loader.dll`: Microsoft WebView2 SDK
