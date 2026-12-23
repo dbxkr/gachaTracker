@@ -1,5 +1,5 @@
 //! 명일방주: 엔드필드
-//! 게임이 남긴 웹 로그에서 기록 화면의 임시 토큰을 찾아, 공식 서버에서 기록을 받아 온다.
+//! 게임이 남긴 웹 캐시에서 기록 화면의 임시 토큰을 찾아, 공식 서버에서 기록을 받아 온다.
 //! 토큰은 메모리에서만 쓰고 저장하거나 기록하지 않는다.
 use super::*;
 use crate::catalog::safe_id;
@@ -112,37 +112,68 @@ fn series(banner: &str) -> &str {
     banner.split('#').next().unwrap_or(banner)
 }
 
-/// 로그에서 토큰이 든 공식 주소를 최신순으로.
-fn links(text: &str) -> Vec<Link> {
+/// 공식 주소에서 토큰과 서버를 꺼낸다. `rest` 는 HOST 바로 뒤부터.
+fn parse_link(rest: &str) -> Option<Link> {
+    // 이름이 더 이어지는 가짜 주소(….com.evil)를 거른다
+    if !rest.starts_with(['/', '?']) {
+        return None;
+    }
+    let url = rest.split(|c: char| c.is_whitespace() || c.is_control() || !c.is_ascii() || "\"'<>\\".contains(c)).next()?;
+    if url.starts_with("/page/giftcode") {
+        return None;
+    }
+    let one = |name: &str| {
+        url.split(['?', '&', '#']).find_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            (k == name && !v.is_empty()).then(|| v.to_string())
+        })
+    };
+    let token = one("u8_token").or_else(|| one("token"))?;
+    // 퍼센트 인코딩된 채로 다시 쓰므로, 주소에 그대로 넣어도 되는 글자만 받는다
+    let token = token.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
+    if token.len() > 2048 || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~%".contains(&b)) {
+        return None;
+    }
+    let server = one("server").or_else(|| one("server_id")).filter(|s| s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit()));
+    Some(Link { token, server })
+}
+
+/// 웹 캐시(크로미엄 블록 파일)에서 주소가 만들어진 시각. 알 수 없으면 0.
+/// 256바이트 칸으로 나뉜 항목의 24번째에 시각, 32번째에 이름 길이, 96번째부터 이름(주소)이 있다.
+fn stamp(blob: &[u8], pos: usize) -> u64 {
+    const HEAD: usize = 8192;
+    let Some(slot) = pos.checked_sub(HEAD).map(|p| p / 256) else { return 0 };
+    for back in 0..4.min(slot + 1) {
+        let at = HEAD + (slot - back) * 256;
+        let Some(b) = blob.get(at..at + 96) else { continue };
+        let len = u32::from_le_bytes(b[32..36].try_into().unwrap()) as usize;
+        let made = u64::from_le_bytes(b[24..32].try_into().unwrap());
+        // 1601년부터 센 마이크로초로 2020~2100년쯤인 것만 시각으로 본다
+        if (at + 96..at + 96 + len.min(1000)).contains(&pos) && (13_200_000_000_000_000..15_800_000_000_000_000).contains(&made) {
+            return made;
+        }
+    }
+    0
+}
+
+/// 토큰이 든 공식 주소를 최신순으로. 같은 것은 한 번만.
+fn links(blob: &[u8]) -> Vec<Link> {
+    let head = HOST.as_bytes();
+    let mut found = vec![];
+    let mut i = 0;
+    while let Some(n) = blob[i..].windows(head.len()).position(|w| w == head) {
+        let pos = i + n;
+        i = pos + head.len();
+        let rest = &blob[i..blob.len().min(i + 4096)];
+        if let Some(l) = parse_link(&String::from_utf8_lossy(rest)) {
+            found.push((stamp(blob, pos), pos, l));
+        }
+    }
+    found.sort_by_key(|x| std::cmp::Reverse((x.0, x.1)));
     let mut out: Vec<Link> = vec![];
-    for line in text.lines().rev() {
-        for at in line.rmatch_indices(HOST).map(|x| x.0) {
-            let rest = &line[at + HOST.len()..];
-            // 이름이 더 이어지는 가짜 주소(….com.evil)를 거른다
-            if !rest.starts_with(['/', '?']) {
-                continue;
-            }
-            let url = rest.split(|c: char| c.is_whitespace() || c.is_control() || "\"'<>\\".contains(c)).next().unwrap_or("");
-            if url.starts_with("/page/giftcode") {
-                continue;
-            }
-            let get = |names: &[&str]| {
-                url.split(['?', '&', '#']).find_map(|kv| {
-                    let (k, v) = kv.split_once('=')?;
-                    (names.contains(&k) && !v.is_empty()).then(|| v.to_string())
-                })
-            };
-            let Some(token) = get(&["u8_token", "token"]) else { continue };
-            // 퍼센트 인코딩된 채로 다시 쓰므로, 주소에 그대로 넣어도 되는 글자만 받는다
-            let token = token.replace('+', "%2B").replace('/', "%2F").replace('=', "%3D");
-            if token.len() > 2048 || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~%".contains(&b)) {
-                continue;
-            }
-            let server = get(&["server", "server_id"]).filter(|s| s.len() <= 4 && s.bytes().all(|b| b.is_ascii_digit()));
-            let l = Link { token, server };
-            if !out.contains(&l) {
-                out.push(l);
-            }
+    for (_, _, l) in found {
+        if !out.contains(&l) {
+            out.push(l);
         }
     }
     out
@@ -252,21 +283,31 @@ impl Endfield {
 
     /// 살아 있는 토큰과 서버를 고른다.
     fn alive(&self, ctx: &Ctx) -> Result<(Link, String), Fail> {
-        let path = ctx.home.join("AppData/LocalLow/Gryphline/Endfield/sdklogs/HGWebview.log");
-        let open = |m: &str| Fail::NeedOpen(m.into());
-        let raw = match fs::read(&path) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Err(open("엔드필드의 조회 주소를 찾지 못했어요. 게임에서 헤드헌팅 기록 화면을 한 번 연 뒤 다시 눌러 주세요."))
+        let open = |m: String| Fail::NeedOpen(m);
+        // 요즘 버전은 주소를 웹 캐시에만 남긴다. 로그에는 출시 초기의 지난 주소만 있을 수 있어 나중에 본다.
+        let cache = ctx.home.join("AppData/Local/PlatformProcess/Cache");
+        let log = ctx.home.join("AppData/LocalLow/Gryphline/Endfield/sdklogs/HGWebview.log");
+        let mut locked = false;
+        let mut look = |p: PathBuf| match fs::read(p) {
+            Ok(b) => links(&b),
+            Err(e) => {
+                locked |= e.kind() != std::io::ErrorKind::NotFound;
+                vec![]
             }
-            Err(_) => return Err(Fail::Other("게임 로그를 읽지 못했어요. 게임을 끄고 다시 눌러 주세요.".into())),
         };
-        let found = links(&String::from_utf8_lossy(&raw));
+        let mut found: Vec<Link> = ["data_1", "data_2", "data_3"].iter().flat_map(|f| look(cache.join(f)).into_iter().take(6)).collect();
+        let in_cache = found.len();
+        found.extend(look(log).into_iter().take(3));
         if found.is_empty() {
-            return Err(open("아직 조회 주소가 없어요. 게임에서 헤드헌팅 기록 화면을 한 번 연 뒤 다시 눌러 주세요."));
+            return Err(if locked {
+                Fail::Other("게임이 남긴 조회 주소를 읽지 못했어요. 게임을 끄고 다시 눌러 주세요.".into())
+            } else {
+                open("아직 조회 주소가 없어요. 게임에서 헤드헌팅 기록 화면을 한 번 연 뒤 다시 눌러 주세요.".into())
+            });
         }
+        let counts = format!("(확인한 주소: 캐시 {in_cache}개, 로그 {}개{})", found.len() - in_cache, if locked { ", 못 읽은 파일 있음" } else { "" });
         let mut other = None;
-        for l in found.into_iter().take(5) {
+        for l in found {
             // 주소에 서버가 없을 때만 아시아, 미주·유럽 순으로 물어본다
             let servers = l.server.clone().map_or(vec!["2".to_string(), "3".into()], |s| vec![s]);
             for server in servers {
@@ -280,7 +321,7 @@ impl Endfield {
         }
         Err(match other {
             Some((c, m)) => Fail::Other(format!("엔드필드 서버가 조회를 거절했어요. ({c} {m})")),
-            None => open("조회 주소의 유효 시간이 지났어요. 게임에서 헤드헌팅 기록 화면을 다시 연 뒤 눌러 주세요."),
+            None => open(format!("조회 주소의 유효 시간이 지났어요. 게임에서 헤드헌팅 기록 화면을 다시 연 뒤 눌러 주세요. {counts}")),
         })
     }
 

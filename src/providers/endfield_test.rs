@@ -83,7 +83,7 @@ fn finds_newest_official_link_only() {
         https://evil.com/?x=https://ef-webview.gryphline.comx?u8_token=E2\n\
         https://ef-webview.gryphline.com/page/gacha?u8_token=E3{}&server=2\n\
         https://ef-webview.gryphline.com/page/giftcode?u8_token=G&server=2";
-    let v: Vec<(String, Option<String>)> = links(t).into_iter().map(|l| (l.token, l.server)).collect();
+    let v: Vec<(String, Option<String>)> = links(t.as_bytes()).into_iter().map(|l| (l.token, l.server)).collect();
     assert_eq!(v, [("a%2Bb%2Fc%3D".to_string(), Some("2".to_string())), ("OLD".into(), Some("3".into()))]);
 }
 
@@ -202,7 +202,7 @@ fn asks_to_open_the_game_page() {
     assert!(matches!(run(&env("no", "none"), &f, false), Err(Fail::NeedOpen(m)) if m.contains("아직")));
     let e = env("miss", "");
     fs::remove_dir_all(e.dir.join("AppData")).unwrap();
-    assert!(matches!(run(&e, &f, false), Err(Fail::NeedOpen(m)) if m.contains("찾지")));
+    assert!(matches!(run(&e, &f, false), Err(Fail::NeedOpen(m)) if m.contains("아직")));
 }
 
 #[test]
@@ -211,4 +211,39 @@ fn changed_format_is_reported() {
     let mut f = Fake { token: "GOOD%2Btok%3D", ..Default::default() };
     f.lists.insert("Special", vec![json!({"poolId":"special_1_0_1","charId":"../x","rarity":6,"gachaTs":"1","seqId":"1"})]);
     assert!(matches!(run(&e, &f, false), Err(Fail::Other(m)) if m.contains("업데이트")));
+}
+
+/// 크로미엄 블록 파일 흉내: 칸 번호, 만든 시각, 주소
+fn cache(rows: &[(usize, u64, &str)]) -> Vec<u8> {
+    let mut b = vec![0u8; 8192 + 256 * 40];
+    for (slot, made, url) in rows {
+        let at = 8192 + slot * 256;
+        let key = format!("1/0/_dk_https://gryphline.com https://gryphline.com {url}");
+        b[at + 24..at + 32].copy_from_slice(&made.to_le_bytes());
+        b[at + 32..at + 36].copy_from_slice(&(key.len() as u32).to_le_bytes());
+        b[at + 96..at + 96 + key.len()].copy_from_slice(key.as_bytes());
+    }
+    b
+}
+
+#[test]
+fn newest_cache_entry_beats_old_log() {
+    const T: u64 = 13_440_000_000_000_000;
+    let long = "p".repeat(300);
+    let blob = cache(&[
+        (20, T, "https://ef-webview.gryphline.com/api/record/char?lang=ko-kr&token=OLDER&server_id=2"),
+        // 빈칸을 다시 쓰면 최신 항목이 앞쪽에 올 수 있다. 토큰이 다음 칸에 걸친 긴 주소.
+        (3, T + 9, &format!("https://ef-webview.gryphline.com/page/gacha_char?x={long}&token=WRONG&u8_token=GOOD%2Btok%3D&server=2")),
+    ]);
+    let v: Vec<String> = links(&blob).into_iter().map(|l| l.token).collect();
+    assert_eq!(v, ["GOOD%2Btok%3D", "OLDER"]);
+
+    let e = env("cache", &LOG.replace("GOOD%2Btok%3D", "JANUARY"));
+    let mut f = Fake { token: "GOOD%2Btok%3D", ..Default::default() };
+    f.lists.insert("Special", newest(low(1..=3, "special_1_0_1")));
+    assert!(matches!(run(&e, &f, false), Err(Fail::NeedOpen(m)) if m.contains("캐시 0개, 로그 1개")));
+    let d = e.dir.join("AppData/Local/PlatformProcess/Cache");
+    fs::create_dir_all(&d).unwrap();
+    fs::write(d.join("data_1"), blob).unwrap();
+    assert_eq!(run(&e, &f, false).unwrap().added, 3);
 }

@@ -252,6 +252,8 @@ impl Hoyo {
                 match self.page(ctx, &l, self.game.pools[0].key, 1, "0")? {
                     Ok(_) => return Ok(l),
                     Err((-100 | -101, _)) => {}
+                    // 같은 만료를 -1 로 답할 때도 있다
+                    Err((_, m)) if m.to_ascii_lowercase().replace(' ', "").contains("authkeytimeout") => {}
                     Err((c, m)) => other = Some((c, m)),
                 }
                 ctx.http.pause(300);

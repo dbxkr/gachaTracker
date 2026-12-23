@@ -23,6 +23,9 @@ impl Http for Fake {
         self.calls.set(self.calls.get() + 1);
         self.urls.borrow_mut().push(url.into());
         assert!(url.starts_with("https://public-operation-nap-sg.hoyoverse.com/common/gacha_record/api/getGachaLog?"));
+        if q(url, "authkey") == "TIMED" {
+            return Ok(r#"{"retcode":-1,"message":"auth key time out","data":null}"#.into());
+        }
         if q(url, "authkey") != self.good_key {
             return Ok(r#"{"retcode":-101,"message":"authkey timeout","data":null}"#.into());
         }
@@ -157,6 +160,8 @@ fn half_fetched_pool_is_not_saved() {
 #[test]
 fn expired_and_missing_links() {
     let e = env("exp", &cached("OLD", 1));
+    assert!(matches!(run(&e, &Fake { good_key: "X".into(), ..Default::default() }, false), Err(Fail::NeedOpen(m)) if m.contains("유효")));
+    let e = env("exp1", &cached("TIMED", 1));
     assert!(matches!(run(&e, &Fake { good_key: "X".into(), ..Default::default() }, false), Err(Fail::NeedOpen(m)) if m.contains("유효")));
     let e = env("none", b"nothing");
     assert!(matches!(run(&e, &Fake::default(), false), Err(Fail::NeedOpen(m)) if m.contains("아직")));
