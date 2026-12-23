@@ -66,7 +66,7 @@ fn env(name: &str, log: &str) -> Env {
 }
 const LOG: &str = "[I] open https://ef-webview.gryphline.com/page/gacha_char?pool_id=x&u8_token=GOOD%2Btok%3D&server=2&lang=ko-kr\n[I] close\n[I] open https://ef-webview.gryphline.com/page/giftcode?u8_token=GIFT&server=2\n";
 fn run(e: &Env, f: &Fake, full: bool) -> Result<Done, Fail> {
-    Endfield.collect(&Ctx { http: f, store: &e.store, folder: None, home: e.dir.clone(), full, now: 5, progress: &|_| {} })
+    Endfield.collect(&Ctx { http: f, web: &NoWeb, store: &e.store, folder: None, home: e.dir.clone(), full, now: 5, progress: &|_| {} })
 }
 fn stats(e: &Env, uid: &str, key: &str) -> PoolStats {
     let a = e.store.load("endfield", uid).unwrap().unwrap();

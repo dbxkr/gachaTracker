@@ -12,7 +12,8 @@ nginx 가 그대로 내보낼 폴더를 만든다.
 지우면 새 키가 생기고, 이미 배포한 exe 는 새 자료를 거부한다.
 
 결과: version.json (파일별 sha256 + 서명), 게임.json, img/게임/ID.png, img/게임/art/ID.png
-게임: zzz(젠레스 존 제로), hsr(붕괴: 스타레일), endfield(명일방주: 엔드필드)
+게임: zzz(젠레스 존 제로), hsr(붕괴: 스타레일), endfield(명일방주: 엔드필드),
+      arknights(명일방주)
 한 게임의 목록이 이상하면 그 게임만 건너뛰고 기존 파일을 그대로 둔다.
 끝난 상태 코드: 0 정상, 1 일부 이미지 실패(다음 실행 때 다시 시도), 2 목록을 못 쓴 게임이 있음
 """
@@ -41,6 +42,11 @@ HSR_ART = "https://raw.githubusercontent.com/Mar-7th/StarRailRes/master/image/ch
 EF_REPO = "https://raw.githubusercontent.com/baguspangestu/headhunt/main/"
 EF_ELEMENT = {"physical": 1, "natural": 2, "cryst": 3, "pulse": 4, "fire": 5}
 EF_WEAPON = {"sword": 1, "claymores": 2, "lance": 3, "pistol": 4, "wand": 5}
+
+
+AK_LIST = "https://raw.githubusercontent.com/ArknightsAssets/ArknightsGamedata/master/kr/gamedata/excel/character_table.json"
+AK_IMG = "https://raw.githubusercontent.com/yuanyan3060/ArknightsGameResource/main/"
+AK_CLASS = {"PIONEER": 1, "WARRIOR": 2, "TANK": 3, "SNIPER": 4, "CASTER": 5, "MEDIC": 6, "SUPPORT": 7, "SPECIAL": 8}
 
 
 class Missing(Exception):
@@ -141,11 +147,27 @@ def endfield():
     return out, {"pools": ups}
 
 
+def arknights():
+    # 원본이 20MB 라 읽으면서 필요한 칸만 남긴다. 작은 서버에서도 메모리를 적게 쓴다.
+    keep = {"name", "rarity", "profession", "isNotObtainable"}
+    doc = json.loads(fetch(AK_LIST, 60 * 1024 * 1024).decode("utf-8"),
+                     object_pairs_hook=lambda ps: {k: v for k, v in ps if k in keep or k.startswith("char_")})
+    out = {}
+    for i, x in doc.items():
+        if x.get("isNotObtainable") or x.get("profession") not in AK_CLASS:
+            continue
+        rank = str(x.get("rarity")).rsplit("_", 1)[-1]
+        out[i] = {"name": x["name"], "rank": rank, "kind": "agent", "el": AK_CLASS[x["profession"]], "job": 0,
+                  "icon": AK_IMG + "avatar/%s.png" % i, "art": AK_IMG + "portrait/%s_1.png" % i if rank == "6" else ""}
+    return out, {}
+
+
 # id 형식, 최소 항목 수, 이미지를 받아도 되는 주소
 GAMES = {
     "zzz": (zzz, r"[0-9]{1,9}$", 100, (HOYO,)),
     "hsr": (hsr, r"[0-9]{1,9}$", 150, (HOYO, HSR_ART.split("%")[0])),
     "endfield": (endfield, r"(chr|wpn)_[a-z0-9_]{1,36}$", 80, (EF_REPO + "public/assets/",)),
+    "arknights": (arknights, r"char_[a-z0-9_]{1,35}$", 300, (AK_IMG,)),
 }
 
 

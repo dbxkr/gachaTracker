@@ -44,10 +44,10 @@ pub struct Report {
     pub failed: usize,
 }
 
-/// 파일 이름으로 써도 안전한 아이템 id: 숫자, 또는 chr_/wpn_ 로 시작하는 소문자 이름
+/// 파일 이름으로 써도 안전한 아이템 id: 숫자, 또는 chr_/wpn_/char_ 로 시작하는 소문자 이름
 pub fn safe_id(s: &str) -> bool {
     let digits = (1..=10).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
-    digits || s.len() <= 40 && ["chr_", "wpn_"].iter().any(|h| s.len() > 4 && s.starts_with(h)) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+    digits || s.len() <= 40 && ["chr_", "wpn_", "char_"].iter().any(|h| s.len() > h.len() && s.starts_with(h)) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
 }
 
 /// 우리가 쓰는 파일 이름만 통과시킨다: 게임.json, img/게임/ID.png, img/게임/art/ID.png
@@ -259,7 +259,7 @@ mod tests {
     }
     #[test]
     fn paths() {
-        for (p, ok) in [("/img/zzz/1.png", true), ("/img/zzz/art/1371.png", true), ("/img/zzz/../1.png", false), ("/img/hsr/1.png", false), ("/state.json", false), ("/img/zzz/a.png", false), ("/img/zzz\\1.png", false), ("/img/zzz/chr_0016_laevat.png", true), ("/img/zzz/chr_.png", false), ("/img/zzz/chr_A.png", false), ("/img/zzz/con.png", false), ("/img/zzz/wpn_..png", false)] {
+        for (p, ok) in [("/img/zzz/1.png", true), ("/img/zzz/art/1371.png", true), ("/img/zzz/../1.png", false), ("/img/hsr/1.png", false), ("/state.json", false), ("/img/zzz/a.png", false), ("/img/zzz\\1.png", false), ("/img/zzz/chr_0016_laevat.png", true), ("/img/zzz/chr_.png", false), ("/img/zzz/chr_A.png", false), ("/img/zzz/char_1052_kalts2.png", true), ("/img/zzz/char_002_amiya_epoque#4.png", false), ("/img/zzz/con.png", false), ("/img/zzz/wpn_..png", false)] {
             assert_eq!(image_path(Path::new("d"), p, G).is_some(), ok, "{p}");
         }
     }

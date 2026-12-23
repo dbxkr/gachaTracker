@@ -70,7 +70,7 @@ fn env(name: &str, cache: &[u8]) -> Env {
     Env { store: Store { root: dir.join("store") }, dir }
 }
 fn run(e: &Env, f: &Fake, full: bool) -> Result<Done, Fail> {
-    ZZZ.collect(&Ctx { http: f, store: &e.store, folder: Some(e.dir.join("game")), home: e.dir.clone(), full, now: 5, progress: &|_| {} })
+    ZZZ.collect(&Ctx { http: f, web: &NoWeb, store: &e.store, folder: Some(e.dir.join("game")), home: e.dir.clone(), full, now: 5, progress: &|_| {} })
 }
 fn s2(e: &Env) -> crate::stats::PoolStats {
     let a = e.store.load("zzz", "1300000001").unwrap().unwrap();
@@ -224,7 +224,7 @@ fn star_rail_uses_its_own_addresses() {
     fs::create_dir_all(&c).unwrap();
     fs::write(c.join("data_2"), b"\0https://public-operation-hkrpg-sg.hoyoverse.com/common/hkrpg_gacha_record/api/getGachaLog?authkey_ver=1&authkey=K&default_gacha_type=11&gacha_type=11&page=1&size=5&end_id=0\0").unwrap();
     let r = Rec(Default::default());
-    let d = HSR.collect(&Ctx { http: &r, store: &e.store, folder: Some(e.dir.join("sr")), home: e.dir.clone(), full: false, now: 5, progress: &|_| {} }).unwrap();
+    let d = HSR.collect(&Ctx { http: &r, web: &NoWeb, store: &e.store, folder: Some(e.dir.join("sr")), home: e.dir.clone(), full: false, now: 5, progress: &|_| {} }).unwrap();
     assert_eq!((d.uid.as_str(), d.added, d.warning), ("800000001", 1, None));
     let base = "https://public-operation-hkrpg-sg.hoyoverse.com/common/hkrpg_gacha_record/api/";
     for u in r.0.borrow().iter() {

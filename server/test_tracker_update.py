@@ -44,7 +44,7 @@ class T(unittest.TestCase):
         json.dump(m, open(s.out + "/version.json", "w")); s.run_(); s.assertEqual(s.man()["version"], 2)  # 예전 형식 -> 서명 붙임
         s.assertEqual(s.calls, [ZLIST]); s.assertIn("버전 2", s.run_()[1])
     def test_three_games(s):
-        s.run_(); one = open(s.out + "/zzz.json").read(); t.GAMES = s.all
+        s.run_(); one = open(s.out + "/zzz.json").read(); t.GAMES = {k: v for k, v in s.all.items() if k != "arknights"}
         ch = [dict(item_id=str(1001 + i), item_name="캐릭%d" % i, icon_url=ICON + "h%d.png" % i, damage_type="32", rarity="5", avatar_base_type="4") for i in range(120)]
         lc = [dict(item_id=str(20000 + i), item_name="광추%d" % i, item_url=ICON + "l%d.png" % i, rarity="4", avatar_base_type="7") for i in range(40)]
         for w, l in (("avatar", ch), ("equipment", lc)):
@@ -68,5 +68,11 @@ class T(unittest.TestCase):
         # 이름과 내용이 다른 그림은 버린다
         s.other[t.EF_REPO + "public/assets/%s.png" % sha["wp"]] = PNG + b"evil"; os.remove(s.out + "/img/endfield/wpn_sword_0001.png")
         s.assertIn("내용이 이름과 다름", s.run_()[1])
+    def test_arknights(s):
+        t.GAMES = {"arknights": s.all["arknights"]}
+        doc = {"char_%d_x" % i: dict(name="오퍼%d" % i, rarity="TIER_%d" % (6 if i < 5 else 4), profession="CASTER", skills=[dict(name="버림", x={"char_9_y": 1})]) for i in range(310)}
+        doc.update(token_1=dict(name="토큰", profession="TOKEN"), char_900_npc=dict(name="예비", rarity="TIER_5", profession="MEDIC", isNotObtainable=True), char_901_t=dict(name="덫", rarity="TIER_1", profession="TRAP"))
+        s.other[t.AK_LIST] = doc; c, o = s.run_(); s.assertEqual(c, 0, o); db = json.load(open(s.out + "/arknights.json"))["items"]
+        s.assertEqual((len(db), db["char_1_x"]["art"], db["char_1_x"]["el"], "art" in db["char_9_x"], db["char_9_x"]["rank"]), (310, "img/arknights/art/char_1_x.png", 5, False, "4"))
     def test_syntax(s): ast.parse(open(t.__file__).read(), feature_version=(3, 6))
 unittest.main()

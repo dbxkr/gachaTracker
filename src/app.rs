@@ -1,21 +1,22 @@
 //! Windows 창과 화면 사이의 연결.
 use crate::catalog::{self, Files};
-use crate::providers::{self, Ctx, Fail, Http};
+use crate::providers::{self, Ctx, Fail, Http, Web};
 use crate::store::Store;
 use crate::update::{self, Version};
 use crate::view;
 use serde_json::{json, Value};
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::platform::windows::IconExtWindows;
 use tao::window::WindowBuilder;
-use wry::{NewWindowResponse, WebContext, WebViewBuilder};
+use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder};
 
 const HTML: &str = include_str!("../ui/index.html");
 const LOADER: &[u8] = include_bytes!("../assets/WebView2Loader.dll");
@@ -98,8 +99,99 @@ fn log(root: &std::path::Path, text: &str) {
     }
 }
 
+/// 로그인 창과 주고받는 상태. 창은 화면 스레드에, 기록을 받는 쪽은 다른 스레드에 있다.
+#[derive(Default)]
+struct Login {
+    origin: Mutex<&'static str>,
+    loaded: AtomicBool,
+    closed: AtomicBool,
+    next: AtomicU64,
+    waiting: Mutex<HashMap<u64, mpsc::Sender<(u16, String)>>>,
+}
+
+/// `url` 이 정확히 그 사이트의 주소인가
+fn same_site(url: &str, origin: &str) -> bool {
+    !origin.is_empty() && url.strip_prefix(origin).is_some_and(|r| r.is_empty() || r.starts_with(['/', '?', '#']))
+}
+
+impl Login {
+    /// 창 안의 페이지가 보낸 답. 다른 사이트(소셜 로그인 화면 등)에서 온 것은 내용을 믿지 않는다.
+    fn answer(&self, from: &str, body: &str) {
+        let Ok(v) = serde_json::from_str::<Value>(body) else { return };
+        let Some(tx) = v["id"].as_u64().and_then(|id| self.waiting.lock().unwrap().remove(&id)) else { return };
+        let ok = same_site(from, *self.origin.lock().unwrap());
+        let _ = tx.send(if ok { (v["status"].as_u64().unwrap_or(0) as u16, v["body"].as_str().unwrap_or("").into()) } else { (0, String::new()) });
+    }
+    fn end(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.waiting.lock().unwrap().clear();
+    }
+}
+
+struct Bridge<'a>(&'a App);
+
+impl Web for Bridge<'_> {
+    fn open(&self, origin: &'static str) -> Result<(), String> {
+        let l = &self.0.login;
+        *l.origin.lock().unwrap() = origin;
+        l.loaded.store(false, Ordering::SeqCst);
+        l.closed.store(false, Ordering::SeqCst);
+        self.0.send(json!({"type": "web_open"}));
+        for _ in 0..300 {
+            if l.closed.load(Ordering::SeqCst) {
+                return Err("로그인 창을 열지 못했어요. 앱을 껐다 켠 뒤 다시 눌러 주세요.".into());
+            }
+            if l.loaded.load(Ordering::SeqCst) {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        self.close();
+        Err("로그인 사이트에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.".into())
+    }
+    fn get(&self, path: &str) -> Result<String, String> {
+        let l = &self.0.login;
+        if self.closed() {
+            return Err("로그인 창이 닫혀서 멈췄어요. 다시 누르면 창이 열려요.".into());
+        }
+        let id = l.next.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = mpsc::channel();
+        l.waiting.lock().unwrap().insert(id, tx);
+        self.0.send(json!({"type": "web_get", "id": id, "path": path}));
+        let r = rx.recv_timeout(Duration::from_secs(20));
+        l.waiting.lock().unwrap().remove(&id);
+        match r {
+            Ok((s, body)) if s > 0 && body.starts_with('{') => Ok(body),
+            Ok((s, _)) if s > 0 => Err(format!("로그인 사이트가 HTTP {s}로 답했어요.")),
+            _ if self.closed() => Err("로그인 창이 닫혀서 멈췄어요. 다시 누르면 창이 열려요.".into()),
+            _ => Err("로그인 사이트가 응답하지 않아요. 잠시 뒤에 다시 눌러 주세요.".into()),
+        }
+    }
+    fn show(&self) {
+        self.0.send(json!({"type": "web_show", "on": true}));
+    }
+    fn hide(&self) {
+        self.0.send(json!({"type": "web_show", "on": false}));
+    }
+    fn close(&self) {
+        self.0.send(json!({"type": "web_close"}));
+    }
+    fn closed(&self) -> bool {
+        self.0.login.closed.load(Ordering::SeqCst)
+    }
+}
+
+/// 로그인 창 안에서 같은 사이트의 주소를 조회하고 답을 앱에 넘기는 스크립트
+fn fetch_script(origin: &str, id: u64, path: &str) -> String {
+    format!(
+        "(async()=>{{let r={{id:{id},status:0,body:''}};try{{if(location.origin==={o}){{const x=await fetch({p},{{headers:{{lang:'kr'}},credentials:'same-origin',mode:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)}});r.body=await x.text();r.status=x.status}}}}catch(e){{}}window.ipc.postMessage(JSON.stringify(r))}})()",
+        o = json!(origin), p = json!(path)
+    )
+}
+
 struct App {
     store: Store,
+    login: Login,
     newer: Mutex<Option<Version>>,
     busy: AtomicBool,
     catalog_busy: AtomicBool,
@@ -186,6 +278,7 @@ impl App {
         let cfg = self.store.config();
         let r = p.collect(&Ctx {
             http: &Net::new(),
+            web: &Bridge(self),
             store: &self.store,
             folder: cfg.folders.get(game).map(PathBuf::from),
             home: std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_default(),
@@ -298,6 +391,50 @@ impl App {
                 c.folders.remove(&game);
                 self.save_cfg(&c, &game);
             }
+            "logout" => {
+                // 로그인 창이 쓰던 폴더를 통째로 지운다. 창을 닫은 직후에는 브라우저가 잡고 있을 수 있어 몇 번 시도한다.
+                self.busy.store(true, Ordering::SeqCst);
+                self.send(json!({"type": "web_close"}));
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    let dir = me.store.root.join("login");
+                    let gone = (0..12).any(|_| {
+                        let _ = std::fs::remove_dir_all(&dir);
+                        if dir.exists() {
+                            std::thread::sleep(Duration::from_millis(500));
+                        }
+                        !dir.exists()
+                    });
+                    me.busy.store(false, Ordering::SeqCst);
+                    if gone {
+                        me.note("good", "로그아웃했어요. 저장된 기록은 그대로 있어요.");
+                    } else {
+                        me.note("bad", "로그인 정보를 지우지 못했어요. 앱을 껐다 켠 뒤 다시 눌러 주세요.");
+                    }
+                });
+            }
+            "import" => {
+                self.busy.store(true, Ordering::SeqCst);
+                let me = self.clone();
+                let uid = s("uid");
+                std::thread::spawn(move || {
+                    let p = providers::find(&game).unwrap();
+                    let picked = rfd::FileDialog::new().set_title("백업 파일 고르기").add_filter("JSON", &["json"]).pick_file();
+                    let r = picked.map(|f| {
+                        let small = std::fs::metadata(&f).is_ok_and(|m| m.len() < 64 * 1024 * 1024);
+                        let raw = if small { std::fs::read(&f).ok() } else { None };
+                        p.import(&me.store, &uid, &raw.ok_or("파일을 읽지 못했어요.")?)
+                    });
+                    me.busy.store(false, Ordering::SeqCst);
+                    me.refresh(Some(&game));
+                    match r {
+                        Some(Ok(0)) => me.note("good", "백업에 새로 추가할 기록이 없어요."),
+                        Some(Ok(n)) => me.note("good", format!("백업에서 기록 {n}개를 추가했어요.")),
+                        Some(Err(e)) => me.note("bad", e),
+                        None => {}
+                    }
+                });
+            }
             "mark" => {
                 let r = self.store.load(&game, &s("uid")).and_then(|a| {
                     let Some(mut a) = a else { return Ok(()) };
@@ -373,7 +510,7 @@ pub fn run() {
     log(&root, &format!("WebView2 {}", wry::webview_version().unwrap_or_else(|e| format!("없음 ({e})"))));
 
     let event_loop = EventLoopBuilder::<Value>::with_user_event().build();
-    let app = Arc::new(App { store: Store { root: root.clone() }, newer: Mutex::new(None), busy: AtomicBool::new(false), catalog_busy: AtomicBool::new(false), out: event_loop.create_proxy() });
+    let app = Arc::new(App { store: Store { root: root.clone() }, login: Login::default(), newer: Mutex::new(None), busy: AtomicBool::new(false), catalog_busy: AtomicBool::new(false), out: event_loop.create_proxy() });
     let window = WindowBuilder::new()
         .with_title("GachaTracker")
         .with_inner_size(LogicalSize::new(1120.0, 800.0))
@@ -425,17 +562,81 @@ pub fn run() {
             zoomed = z;
         }
     };
+    // 로그인 창. 앱 화면과 저장 폴더를 나눠서, 로그아웃하면 이 폴더만 지운다.
+    let main_id = window.id();
+    let login_dir = root.join("login");
+    let mut login: Option<(WebView, tao::window::Window)> = None;
+    let open_login = {
+        let app = app.clone();
+        move |target: &tao::event_loop::EventLoopWindowTarget<Value>| -> Result<(WebView, tao::window::Window), String> {
+            let origin = *app.login.origin.lock().unwrap();
+            let window = WindowBuilder::new()
+                .with_title(format!("로그인 - {}", origin.trim_start_matches("https://")))
+                .with_inner_size(LogicalSize::new(560.0, 820.0))
+                .with_visible(false)
+                .with_window_icon(tao::window::Icon::from_resource(1, None).ok())
+                .build(target)
+                .map_err(|e| e.to_string())?;
+            let mut ctx = WebContext::new(Some(login_dir.clone()));
+            let (a, b) = (app.clone(), app.clone());
+            let view = WebViewBuilder::new_with_web_context(&mut ctx)
+                .with_url(origin)
+                .with_devtools(false)
+                .with_navigation_handler(|u| u.starts_with("https://") || u == "about:blank")
+                .with_new_window_req_handler(|u, _| if u.starts_with("https://") { NewWindowResponse::Allow } else { NewWindowResponse::Deny })
+                .with_on_page_load_handler(move |e, url| {
+                    if matches!(e, PageLoadEvent::Finished) && same_site(&url, *a.login.origin.lock().unwrap()) {
+                        a.login.loaded.store(true, Ordering::SeqCst);
+                    }
+                })
+                .with_ipc_handler(move |r| b.login.answer(&r.uri().to_string(), r.body()))
+                .build(&window)
+                .map_err(|e| e.to_string())?;
+            Ok((view, window))
+        }
+    };
+
     let mut setting = app.store.config().zoom;
     fit(&webview, &window, setting);
 
-    event_loop.run(move |event, _, flow| {
+    event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(v) if v["type"] == "zoom" => {
                 setting = app.store.config().zoom;
                 fit(&webview, &window, setting);
             }
-            Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. } => {
+            Event::UserEvent(v) if v["type"].as_str().is_some_and(|t| t.starts_with("web_")) => match v["type"].as_str().unwrap() {
+                "web_open" => {
+                    login = None;
+                    match open_login(target) {
+                        Ok(l) => login = Some(l),
+                        Err(e) => {
+                            app.log(&format!("로그인 창 실패: {e}"));
+                            app.login.end();
+                        }
+                    }
+                }
+                "web_get" => {
+                    if let (Some((view, _)), Some(id), Some(path)) = (&login, v["id"].as_u64(), v["path"].as_str()) {
+                        let _ = view.evaluate_script(&fetch_script(*app.login.origin.lock().unwrap(), id, path));
+                    }
+                }
+                "web_show" => {
+                    if let Some((_, w)) = &login {
+                        w.set_visible(v["on"] == true);
+                        if v["on"] == true {
+                            w.set_focus();
+                        }
+                    }
+                }
+                _ => login = None,
+            },
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != main_id => {
+                app.login.end();
+                login = None;
+            }
+            Event::WindowEvent { window_id, event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. } if window_id == main_id => {
                 fit(&webview, &window, setting);
             }
             Event::UserEvent(v) => {

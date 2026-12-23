@@ -36,7 +36,7 @@ fn game(store: &Store, p: &dyn Provider) -> Value {
     json!({
         "items": catalog::items(&data, g.id, &used),
         "id": g.id, "name": g.name, "short": g.short, "glyph": g.glyph, "verb": g.verb, "accent": g.accent, "tiers": g.tiers,
-        "steps": g.steps, "folder_hint": g.folder_hint,
+        "steps": g.steps, "folder_hint": g.folder_hint, "logout": p.logout(), "import": p.import_label(),
         "folder": cfg.folders.get(g.id),
         "uids": uids, "labels": uids.iter().map(|u| p.account_label(u)).collect::<Vec<_>>(), "uid": uid, "error": error,
         "updated": acc.as_ref().map(|a| a.updated).filter(|t| *t > 0),

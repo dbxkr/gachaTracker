@@ -183,7 +183,7 @@ pub fn pool_stats(pool: &Pool, acc: &Account, featured: &dyn Fn(&Pull) -> Option
         wins,
         tries,
         has_gap,
-        banner: name(last.1),
+        banner: if pool.per_banner || pool.spark > 0 { name(last.1) } else { String::new() },
         spark: ups.get(last.1).filter(|_| pool.spark > 0 && !last.1.is_empty()).map(|u| Spark {
             banner: name(last.1),
             count: u.n,

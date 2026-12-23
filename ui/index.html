@@ -33,7 +33,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .now .big small{font-size:27px;color:var(--dim);font-weight:400;letter-spacing:0}
 .meter{display:flex;gap:2px;height:14px;width:min(400px,100%);margin:6px 0 10px}
 .meter i{flex:1;background:#383b40;border-radius:1px}.meter i.f{background:var(--ink)}.meter i.l{background:var(--key)}
-.now p{margin:0}.now strong{font-size:16px}.hero .art.bust{height:142%;top:0;bottom:auto;right:96px;-webkit-mask:linear-gradient(90deg,#0000,#000 18%,#000 82%,#0000);mask:linear-gradient(90deg,#0000,#000 18%,#000 82%,#0000)}.strip.bust img{top:-14px}
+.now p{margin:0}.now strong{font-size:16px}.hero .art.bust{height:142%;top:0;bottom:auto;right:96px;-webkit-mask:linear-gradient(90deg,#0000,#000 18%,#000 82%,#0000);mask:linear-gradient(90deg,#0000,#000 18%,#000 82%,#0000)}.strip.bust img{top:-14px;right:70px}
 .sure,.spark{color:var(--key)}.free{font:700 17px var(--ko)}.dim{color:var(--dim)}
 /* 채널 */
 .ch{display:flex;background:#0c0d0e;flex:none;overflow-x:auto}
@@ -133,6 +133,7 @@ function h(tag,a,...kids){
 const COLOR={
   zzz:{el:{200:'#e8c33a',201:'#f2683c',202:'#7fd3e6',203:'#4c9cf5',204:'#46c79a',205:'#ee5f97'},elx:'#b79be8',job:{1:'#e2574c',2:'#e9973e',3:'#a57be0',4:'#5cb98c',5:'#5b8fd6',6:'#4fb3b0',7:'#c9a35c'}},
   hsr:{art:true,el:{1:'#b9b5aa',2:'#ee5b40',4:'#53b4e6',8:'#b673e6',16:'#4fc492',32:'#7a72e6',64:'#e8cb45'},job:{1:'#d8604f',2:'#4fb389',3:'#6a8fe0',4:'#e0b04e',5:'#9a74d6',6:'#6aa9c4',7:'#8dbb5a',8:'#e088b4',9:'#ee8a4a'}},
+  arknights:{art:true,el:{1:'#d9b34a',2:'#d9705a',3:'#7f93b8',4:'#8fb04e',5:'#8f7be0',6:'#58b8a4',7:'#4fa8d8',8:'#b0697f'}},
   endfield:{art:true,el:{1:'#bcb7a8',2:'#93c348',3:'#54c5d8',4:'#e6c62c',5:'#f0713a'},job:{1:'#d9705a',2:'#c79a4b',3:'#5fa8a0',4:'#7f93d6',5:'#a983cf'}}};
 const GRAY='#8d8a80';
 const G=()=>S.games.find(g=>g.id===S.cur);
@@ -187,6 +188,8 @@ function menu(g){
     has&&it('처음부터 전부 다시 받기',()=>sync(true)),
     g.folder_hint&&it('게임 폴더 고르기',()=>send('folder')),
     g.folder&&it('게임 폴더 자동으로 찾기',()=>send('auto_folder')),
+    has&&g.import&&it(g.import,()=>send('import',{uid:g.uid})),
+    g.logout&&it(g.logout,()=>send('logout')),
     it('저장된 기록 폴더 열기',()=>send('open_records')),
     it('캐릭터 그림 새로 확인',()=>send('catalog')),
     it('문제 알리기용 로그 열기',()=>send('open_log')),
@@ -203,7 +206,7 @@ function hero(g,p){
     h('div',{class:'now'},h('h1',{},p.name,p.banner&&h('span',{class:'dim'},' · '+p.banner)),
       h('div',{class:'big n'},num(p.pity,p.pity_at_least),h('small',{},'/ '+p.hard)),
       h('div',{class:'meter','aria-hidden':'true'},Array.from({length:p.hard/2},(_,i)=>h('i',{class:p.pity&&i===Math.min(p.hard/2,Math.ceil(p.pity/2))-1?'l':(i+1)*2<=p.pity?'f':''}))),
-      p.total?h('p',{},h('strong',{},p.pity_at_least?`늦어도 ${left}회 안에 ${T}`:`${left}회 안에 ${T} 확정`),p.next_sure==null?null:h('span',{class:p.next_sure?'sure':'dim'},p.next_sure?` · 다음 ${T}은 픽업 확정`:` · 다음 ${T}은 픽뚫 가능`),p.spark&&h('span',{class:p.spark.done?'dim':'spark'},p.spark.done?' · 이 배너의 픽업은 얻었어요':` · 픽업 확정까지 ${p.spark.at_least?'최대 ':''}${Math.max(1,p.spark.at-p.spark.count)}회`)):h('p',{class:'dim'},'여기에는 가져온 기록이 없어요'),
+      p.total?h('p',{},h('strong',{},p.pity_at_least?`늦어도 ${left}회 안에 ${T}`:`${left}회 안에 ${T} 확정`),p.next_sure==null?null:h('span',{class:p.next_sure?'sure':'dim'},p.next_sure?` · 다음 ${T}은 픽업 확정`:` · 다음 ${T}은 픽뚫 가능`),p.spark&&!p.featured_rule?h('span',{class:'dim'},` · 이 배너 ${num(p.spark.count,p.spark.at_least)} / ${p.spark.at}회`):p.spark&&h('span',{class:p.spark.done?'dim':'spark'},p.spark.done?' · 이 배너의 픽업은 얻었어요':` · 픽업 확정까지 ${p.spark.at_least?'최대 ':''}${Math.max(1,p.spark.at-p.spark.count)}회`)):h('p',{class:'dim'},'여기에는 가져온 기록이 없어요'),
       g.updated&&h('p',{class:'last'},'마지막으로 가져옴 '+new Date(g.updated*1000).toLocaleString('ko-KR',{month:'long',day:'numeric',hour:'numeric',minute:'2-digit'}))),
     t&&h('div',{class:'who'},`최근 ${T} `,h('b',{},t.name)),
     h('div',{class:'top'},setBtn(),goBtn()));

@@ -181,16 +181,7 @@ fn links(blob: &[u8]) -> Vec<Link> {
 
 /// 유닉스 밀리초를 게임 서버 시각으로. 아시아 서버는 UTC+8, 미주·유럽 서버는 UTC-5.
 fn local_time(ms: u64, server: &str) -> String {
-    let s = (ms / 1000) as i64 + if server == "3" { -5 } else { 8 } * 3600;
-    let (days, t) = (s.div_euclid(86400), s.rem_euclid(86400));
-    let z = days + 719468;
-    let (era, doe) = (z.div_euclid(146097), z.rem_euclid(146097));
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + (m <= 2) as i64;
-    format!("{y:04}-{m:02}-{:02} {:02}:{:02}:{:02}", doy - (153 * mp + 2) / 5 + 1, t / 3600, t / 60 % 60, t % 60)
+    clock(ms / 1000, if server == "3" { -5 } else { 8 })
 }
 
 fn text(v: &Value) -> String {
