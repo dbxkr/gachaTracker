@@ -49,13 +49,24 @@ AK_IMG = "https://raw.githubusercontent.com/yuanyan3060/ArknightsGameResource/ma
 AK_CLASS = {"PIONEER": 1, "WARRIOR": 2, "TANK": 3, "SNIPER": 4, "CASTER": 5, "MEDIC": 6, "SUPPORT": 7, "SPECIAL": 8}
 
 
+# 화면 위쪽에 넣는 게임 로고. 앞의 주소부터 시도한다.
+# 스크립트 옆 logos/게임.png 가 있으면 그 파일을 대신 쓴다.
+COMMONS = "https://upload.wikimedia.org/wikipedia/commons/thumb/"
+LOGOS = {
+    "zzz": ["https://fastcdn.hoyoverse.com/static-resource-v2/2026/04/09/6984626f5bed2cca82260323b1bb9297_7989838672192431088.png"],
+    "hsr": ["https://raw.githubusercontent.com/Mar-7th/StarRailRes/master/icon/logo/kr.png"],
+    "endfield": [COMMONS + "d/de/Arknights_Endfield_logo.svg/%dpx-Arknights_Endfield_logo.svg.png" % n for n in (960, 500)],
+    "arknights": [COMMONS + "5/50/Arknights_English_Release_Logo.svg/%dpx-Arknights_English_Release_Logo.svg.png" % n for n in (960, 500)],
+}
+
+
 class Missing(Exception):
     """서버에 파일이 없음 (404)"""
 
 
 def fetch(url, limit):
     host = urllib.parse.urlsplit(url).hostname
-    req = urllib.request.Request(url, headers={"User-Agent": "GachaTracker-updater/0.1"})
+    req = urllib.request.Request(url, headers={"User-Agent": "GachaTracker-updater/0.4 (https://github.com/dbxkr/gachaTracker)"})
     for left in (2, 1, 0):
         try:
             with urllib.request.urlopen(req, timeout=20) as r:
@@ -240,14 +251,17 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--refresh", action="store_true")
     ap.add_argument("--key", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "signing.key"))
+    ap.add_argument("--logos", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "logos"))
     a = ap.parse_args(argv)
     at = lambda rel: os.path.join(a.out, *rel.split("/"))
 
     manifest, old_key = read_manifest(at("version.json"))
     order = lambda i: (int(i), "") if i.isdigit() else (0, i)
-    olds, news, broken = {}, {}, False
+    olds, news, broken, logo_was = {}, {}, False, {}
     for g, (source, id_form, least, hosts) in GAMES.items():
-        old = olds[g] = load(at(g + ".json"), {"items": {}})["items"]
+        doc = load(at(g + ".json"), {"items": {}})
+        old = olds[g] = doc["items"]
+        logo_was[g] = doc.get("logo_src")
         try:
             items, extra = source()
             check(items, id_form, least, hosts)
@@ -310,6 +324,31 @@ def main(argv=None):
             print("이미지 실패 %s (%s: %s)" % (rel, type(e).__name__, e))
             return rel if have else None
 
+    def logo(g):
+        """로고를 준비하고 어디서 왔는지 돌려준다. 못 받아도 다른 자료에는 영향이 없다."""
+        rel, own = "img/%s/logo.png" % g, os.path.join(a.logos, g + ".png")
+        if os.path.exists(own):
+            with open(own, "rb") as f:
+                data = f.read(MAX_IMAGE)
+            if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                write(at(rel), data)
+                return "logos/%s.png" % g
+            print("로고 %s: PNG 가 아니라서 쓰지 않았어요." % own)
+        if os.path.exists(at(rel)) and logo_was[g] in LOGOS.get(g, []) and not a.refresh:
+            return logo_was[g]
+        why = "주소 없음"
+        for url in LOGOS.get(g, []):
+            try:
+                data = fetch(url, MAX_IMAGE)
+                if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                    write(at(rel), data)
+                    return url
+                why = "PNG 가 아님"
+            except Exception as e:
+                why = "%s: %s" % (type(e).__name__, e)
+        print("로고 실패 %s (%s). 다음 실행 때 다시 시도해요." % (g, why))
+        return logo_was[g] if os.path.exists(at(rel)) else None
+
     # 이번에 목록을 못 쓴 게임의 파일은 지난번 것을 그대로 싣는다
     game_of = lambda rel: rel.split("/")[1] if rel.startswith("img/") else rel[:-5]
     files = {rel: h for rel, h in manifest["files"].items() if game_of(rel) not in news}
@@ -328,6 +367,11 @@ def main(argv=None):
                     rec[what + "_src"] = n[what] if failed == miss and rec[what] else None
             result[i] = {k: v for k, v in rec.items() if v is not None}
         count += len(result)
+        src = logo(g)
+        if src:
+            extra = dict(extra, logo_src=src)
+            with open(at("img/%s/logo.png" % g), "rb") as f:
+                files["img/%s/logo.png" % g] = hashlib.sha256(f.read()).hexdigest()
         bodies[g] = dump(dict(extra, game=g, lang="ko-kr", items=result))
         files[g + ".json"] = hashlib.sha256(bodies[g]).hexdigest()
         for r in result.values():

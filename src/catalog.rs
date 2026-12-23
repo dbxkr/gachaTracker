@@ -53,9 +53,11 @@ pub fn safe_id(s: &str) -> bool {
 /// 우리가 쓰는 파일 이름만 통과시킨다: 게임.json, img/게임/ID.png, img/게임/art/ID.png
 fn allowed(rel: &str, games: &[&str]) -> bool {
     let num = |s: &str| s.strip_suffix(".png").is_some_and(safe_id);
+    let logo = |s: &str| s == "logo.png";
     match rel.split('/').collect::<Vec<_>>()[..] {
         [f] => f.strip_suffix(".json").is_some_and(|g| games.contains(&g)),
-        ["img", g, f] | ["img", g, "art", f] => games.contains(&g) && num(f),
+        ["img", g, f] => games.contains(&g) && (num(f) || logo(f)),
+        ["img", g, "art", f] => games.contains(&g) && num(f),
         _ => false,
     }
 }
@@ -154,6 +156,12 @@ fn update_from(trusted: &str, net: &dyn Files, data: &Path, games: &[&str], step
     local.updated = m.updated;
     write(&state_path, &serde_json::to_vec(&local).unwrap())?;
     Ok(rep)
+}
+
+/// 화면에 넣을 게임 로고
+pub fn logo(data: &Path, game: &str) -> Option<String> {
+    let rel = format!("img/{game}/logo.png");
+    data.join(&rel).is_file().then_some(rel)
 }
 
 /// 배너마다 확률이 오른 항목 (그런 자료가 있는 게임만)
@@ -259,7 +267,7 @@ mod tests {
     }
     #[test]
     fn paths() {
-        for (p, ok) in [("/img/zzz/1.png", true), ("/img/zzz/art/1371.png", true), ("/img/zzz/../1.png", false), ("/img/hsr/1.png", false), ("/state.json", false), ("/img/zzz/a.png", false), ("/img/zzz\\1.png", false), ("/img/zzz/chr_0016_laevat.png", true), ("/img/zzz/chr_.png", false), ("/img/zzz/chr_A.png", false), ("/img/zzz/char_1052_kalts2.png", true), ("/img/zzz/char_002_amiya_epoque#4.png", false), ("/img/zzz/con.png", false), ("/img/zzz/wpn_..png", false)] {
+        for (p, ok) in [("/img/zzz/1.png", true), ("/img/zzz/art/1371.png", true), ("/img/zzz/../1.png", false), ("/img/hsr/1.png", false), ("/state.json", false), ("/img/zzz/a.png", false), ("/img/zzz\\1.png", false), ("/img/zzz/chr_0016_laevat.png", true), ("/img/zzz/chr_.png", false), ("/img/zzz/chr_A.png", false), ("/img/zzz/char_1052_kalts2.png", true), ("/img/zzz/char_002_amiya_epoque#4.png", false), ("/img/zzz/logo.png", true), ("/img/zzz/art/logo.png", false), ("/img/zzz/con.png", false), ("/img/zzz/wpn_..png", false)] {
             assert_eq!(image_path(Path::new("d"), p, G).is_some(), ok, "{p}");
         }
     }

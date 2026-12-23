@@ -34,6 +34,7 @@ fn game(store: &Store, p: &dyn Provider) -> Value {
     })).collect();
     let used = acc.iter().flat_map(|a| a.pulls.values().flatten()).map(|p| p.item_id.as_str()).collect();
     json!({
+        "logo": catalog::logo(&data, g.id),
         "items": catalog::items(&data, g.id, &used),
         "id": g.id, "name": g.name, "short": g.short, "glyph": g.glyph, "verb": g.verb, "accent": g.accent, "tiers": g.tiers,
         "steps": g.steps, "folder_hint": g.folder_hint, "logout": p.logout(), "import": p.import_label(),

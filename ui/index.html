@@ -34,6 +34,10 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;paddin
 .meter{display:flex;gap:2px;height:14px;width:min(400px,100%);margin:6px 0 10px}
 .meter i{flex:1;background:#383b40;border-radius:1px}.meter i.f{background:var(--ink)}.meter i.l{background:var(--key)}
 .now p{margin:0}.now strong{font-size:16px}.hero .art.bust{height:142%;top:0;bottom:auto;right:96px;-webkit-mask:linear-gradient(90deg,#0000,#000 18%,#000 82%,#0000);mask:linear-gradient(90deg,#0000,#000 18%,#000 82%,#0000)}.strip.bust img{top:-14px;right:70px}
+/* 게임 로고: 파일마다 여백과 색이 달라서 게임별로 맞춘다 */
+.hero .logo{position:absolute;right:53%;top:30px;width:clamp(120px,15vw,240px);height:100px;object-fit:contain;object-position:right center;opacity:.92;pointer-events:none}
+.logo.zzz{object-view-box:inset(33.5% 23% 32.5% 23%);mix-blend-mode:lighten}.logo.hsr{object-view-box:inset(24% 13% 23% 11.5%)}.logo.endfield,.logo.arknights{filter:brightness(0) invert(1)}
+@media(max-width:940px){.hero .logo{display:none}}
 .sure,.spark{color:var(--key)}.free{font:700 17px var(--ko)}.dim{color:var(--dim)}
 /* 채널 */
 .ch{display:flex;background:#0c0d0e;flex:none;overflow-x:auto}
@@ -201,7 +205,7 @@ function hello(g){
 function hero(g,p){
   const t=p.tops[0],T=g.tiers[0],left=Math.max(1,p.hard-p.pity),x=t&&item(g,t.item);
   const c=t?(t.featured===false?'#5b5d61':color(g,t.item)):'#4a4d52';
-  return h('section',{class:'hero',style:{'--c':c}},h('div',{class:'bg'}),
+  return h('section',{class:'hero',style:{'--c':c}},h('div',{class:'bg'}),g.logo&&pic(g.logo,'logo '+g.id,g.name),
     x?.art?pic(x.art,COLOR[g.id]?.art?'art bust':'art'):x?.icon?pic(x.icon,'art ic'):null,
     h('div',{class:'now'},h('h1',{},p.name,p.banner&&h('span',{class:'dim'},' · '+p.banner)),
       h('div',{class:'big n'},num(p.pity,p.pity_at_least),h('small',{},'/ '+p.hard)),

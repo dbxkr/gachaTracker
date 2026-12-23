@@ -8,7 +8,7 @@ class T(unittest.TestCase):
         s.d = tempfile.TemporaryDirectory(); s.out = s.d.name + "/w"; s.calls = []; s.bad = set(); s.missing = set()
         s.items = [dict(id=1011 + i, name="이름%d" % i, rarity=4, element_type=202, profession=1, icon="%sa/%d.png" % (ICON, i)) for i in range(60)] + \
                   [dict(id=14100 + i, name="엔진%d" % i, rarity=3, icon="%sb/%d.png" % (ICON, i)) for i in range(60)]
-        t.time.sleep = lambda *_: None; t.fetch = s.fetch; s.other = {}; s.all = dict(ALL); t.GAMES = {"zzz": ALL["zzz"]}
+        t.time.sleep = lambda *_: None; t.fetch = s.fetch; s.other = {}; s.all = dict(ALL); t.GAMES = {"zzz": ALL["zzz"]}; t.LOGOS = {}
     def tearDown(s): s.d.cleanup()
     def fetch(s, url, limit):
         s.calls.append(url)
@@ -19,7 +19,7 @@ class T(unittest.TestCase):
         return PNG + url.encode()
     def run_(s, *a):
         s.calls.clear(); b = io.StringIO()
-        with contextlib.redirect_stdout(b): c = t.main(["--out", s.out, "--key", s.d.name + "/k", *a])
+        with contextlib.redirect_stdout(b): c = t.main(["--out", s.out, "--key", s.d.name + "/k", "--logos", s.d.name + "/logos", *a])
         return c, b.getvalue()
     def man(s): return json.loads(json.load(open(s.out + "/version.json"))["manifest"])
     def db(s): return json.load(open(s.out + "/zzz.json"))["items"]
@@ -68,6 +68,14 @@ class T(unittest.TestCase):
         # 이름과 내용이 다른 그림은 버린다
         s.other[t.EF_REPO + "public/assets/%s.png" % sha["wp"]] = PNG + b"evil"; os.remove(s.out + "/img/endfield/wpn_sword_0001.png")
         s.assertIn("내용이 이름과 다름", s.run_()[1])
+    def test_logo(s):
+        t.LOGOS = {"zzz": ["https://x/1.png", "https://x/2.png"]}; s.missing.add("https://x/1.png"); p = s.out + "/img/zzz/logo.png"
+        read = lambda: open(p, "rb").read()
+        c, o = s.run_(); s.assertEqual((c, read()), (0, PNG + b"https://x/2.png")); s.assertIn("img/zzz/logo.png", s.man()["files"])
+        s.run_(); s.assertFalse([u for u in s.calls if "//x/" in u])
+        os.mkdir(s.d.name + "/logos"); open(s.d.name + "/logos/zzz.png", "wb").write(PNG + b"mine"); s.run_(); s.assertEqual(read(), PNG + b"mine")
+        os.remove(s.d.name + "/logos/zzz.png"); s.missing.add("https://x/2.png"); c, o = s.run_()
+        s.assertIn("로고 실패", o); s.assertEqual((c, read()), (0, PNG + b"mine")); s.assertIn("img/zzz/logo.png", s.man()["files"])
     def test_arknights(s):
         t.GAMES = {"arknights": s.all["arknights"]}
         doc = {"char_%d_x" % i: dict(name="오퍼%d" % i, rarity="TIER_%d" % (6 if i < 5 else 4), profession="CASTER", skills=[dict(name="버림", x={"char_9_y": 1})]) for i in range(310)}
