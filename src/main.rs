@@ -5,6 +5,7 @@ mod model;
 mod providers;
 mod stats;
 mod store;
+mod update;
 mod view;
 
 #[cfg(windows)]

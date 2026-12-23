@@ -2,12 +2,13 @@
 use crate::catalog::{self, Files};
 use crate::providers::{self, Ctx, Fail, Http};
 use crate::store::Store;
+use crate::update::{self, Version};
 use crate::view;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
@@ -80,8 +81,20 @@ fn game_ids() -> Vec<&'static str> {
     providers::all().iter().map(|p| p.game().id).collect()
 }
 
+/// 문제를 알려 줄 때 쓰는 기록. 조회 주소, 임시 키, UID 는 적지 않는다.
+fn log(root: &std::path::Path, text: &str) {
+    use std::io::Write;
+    let path = root.join("log.txt");
+    let big = std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 * 1024);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(!big).truncate(big).open(path) {
+        let t = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()) + 9 * 3600;
+        let _ = writeln!(f, "[{:02}:{:02}:{:02} KST] {}", t / 3600 % 24, t / 60 % 60, t % 60, text.replace('\n', " / "));
+    }
+}
+
 struct App {
     store: Store,
+    newer: Mutex<Option<Version>>,
     busy: AtomicBool,
     catalog_busy: AtomicBool,
     out: EventLoopProxy<Value>,
@@ -91,11 +104,30 @@ impl App {
     fn send(&self, v: Value) {
         let _ = self.out.send_event(v);
     }
+    fn log(&self, text: &str) {
+        log(&self.store.root, text);
+    }
     fn note(&self, kind: &str, text: impl Into<String>) {
-        self.send(json!({"type": "note", "kind": kind, "text": text.into()}));
+        let text = text.into();
+        self.log(&format!("알림({kind}): {text}"));
+        self.send(json!({"type": "note", "kind": kind, "text": text}));
     }
     fn refresh(&self, game: Option<&str>) {
         self.send(view::state(&self.store, game));
+    }
+
+    fn check_update(self: &Arc<Self>) {
+        let me = self.clone();
+        std::thread::spawn(move || match Net::new().get(update::API) {
+            Ok(body) => {
+                if let Some(v) = update::newer(update::CURRENT, &body) {
+                    me.log(&format!("새 버전 {v}"));
+                    *me.newer.lock().unwrap() = Some(v);
+                    me.send(json!({"type": "update", "version": v.to_string()}));
+                }
+            }
+            Err(e) => me.log(&format!("버전 확인 실패: {e}")),
+        });
     }
 
     /// 캐릭터 이름·그림 갱신. 시작할 때는 조용히, 직접 눌렀을 때는 결과를 알린다.
@@ -112,6 +144,7 @@ impl App {
             let first = !catalog::has_data(&data);
             let r = catalog::update(&Static::new(), &data, &game_ids(), &|| me.refresh(None));
             me.catalog_busy.store(false, Ordering::SeqCst);
+            me.log(&format!("그림 자료: {r:?}"));
             match r {
                 Ok(rep) => {
                     if rep.got > 0 {
@@ -157,7 +190,10 @@ impl App {
             Err(e) => {
                 self.refresh(Some(game));
                 match e {
-                    Fail::NoGame(m) => self.send(json!({"type": "note", "kind": "bad", "text": m, "pick": true})),
+                    Fail::NoGame(m) => {
+                        self.log(&format!("알림(bad): {m}"));
+                        self.send(json!({"type": "note", "kind": "bad", "text": m, "pick": true}))
+                    }
                     Fail::NeedOpen(m) | Fail::Other(m) => self.note("bad", m),
                 }
             }
@@ -169,8 +205,21 @@ impl App {
         let game = s("game");
         let cmd = s("cmd");
         if cmd == "ready" {
+            self.log("화면 준비됨");
+            self.send(json!({"type": "about", "version": update::CURRENT}));
             self.refresh(None);
+            self.check_update();
             return self.update_catalog(false);
+        }
+        if cmd == "open_update" {
+            if let Some(v) = *self.newer.lock().unwrap() {
+                let _ = std::process::Command::new("explorer.exe").arg(v.page()).spawn();
+            }
+            return;
+        }
+        if cmd == "open_log" {
+            let _ = std::process::Command::new("notepad.exe").arg(self.store.root.join("log.txt")).spawn();
+            return;
         }
         if cmd == "catalog" {
             return self.update_catalog(true);
@@ -253,6 +302,9 @@ impl App {
 }
 
 fn fatal(text: &str) -> ! {
+    if let Some(d) = std::env::var_os("LOCALAPPDATA") {
+        log(&PathBuf::from(d).join("GachaTracker"), &format!("실행 중단: {text}"));
+    }
     rfd::MessageDialog::new().set_level(rfd::MessageLevel::Error).set_title("GachaTracker").set_description(text).show();
     std::process::exit(1)
 }
@@ -269,6 +321,9 @@ pub fn run() {
     if let Err(e) = std::fs::create_dir_all(&bin) {
         fatal(&format!("자료 폴더를 만들지 못했어요.\n{}\n{e}", root.display()));
     }
+    log(&root, &format!("시작 {}", update::CURRENT));
+    let hook_root = root.clone();
+    std::panic::set_hook(Box::new(move |i| log(&hook_root, &format!("오류로 종료: {i}"))));
     // 내용이 다르면 항상 우리 것으로 되돌린다. 이미 떠 있는 앱이 쓰는 중이면 내용이 같아 건너뛴다.
     if std::fs::read(&dll).ok().as_deref() != Some(LOADER) {
         if let Err(e) = std::fs::write(&dll, LOADER) {
@@ -279,8 +334,10 @@ pub fn run() {
         fatal("화면 구성 요소(WebView2Loader)를 불러오지 못했어요.\n백신이 막았는지 확인해 주세요.");
     }
 
+    log(&root, &format!("WebView2 {}", wry::webview_version().unwrap_or_else(|e| format!("없음 ({e})"))));
+
     let event_loop = EventLoopBuilder::<Value>::with_user_event().build();
-    let app = Arc::new(App { store: Store { root: root.clone() }, busy: AtomicBool::new(false), catalog_busy: AtomicBool::new(false), out: event_loop.create_proxy() });
+    let app = Arc::new(App { store: Store { root: root.clone() }, newer: Mutex::new(None), busy: AtomicBool::new(false), catalog_busy: AtomicBool::new(false), out: event_loop.create_proxy() });
     let window = WindowBuilder::new()
         .with_title("GachaTracker")
         .with_inner_size(LogicalSize::new(1120.0, 800.0))

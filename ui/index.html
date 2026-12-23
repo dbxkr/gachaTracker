@@ -94,7 +94,8 @@ img.bad{visibility:hidden}
 .pop{position:fixed;right:16px;top:248px;z-index:20;width:290px;max-height:calc(100vh - 262px);overflow:auto;background:#24262a;border:1px solid #43464c;border-radius:9px;padding:7px;box-shadow:0 14px 40px #000a}
 .pop button{display:block;width:100%;padding:9px 12px;border-radius:6px}.pop button:hover:not(:disabled){background:#34373c}.pop button:disabled{opacity:.5}
 .pop p{margin:6px 12px 3px;font-size:13px;color:var(--dim)}.pop hr{border:0;border-top:1px solid #43464c;margin:6px 0}.pop .cur{color:var(--key);font-weight:700}
-#note{display:flex;gap:12px;align-items:center;margin:0;padding:10px 24px;background:#26382d;flex:none}#note.bad{background:#51291f}#note[hidden]{display:none}#note span{flex:1;user-select:text}#note button{background:#0e0f1080;border-radius:5px;padding:5px 12px}
+#main>.upd{display:flex;gap:10px;align-items:center;padding:10px 24px;background:#33381a;flex:none}.upd span{flex:1}
+#note{display:flex;gap:12px;align-items:center;margin:0;padding:10px 24px;background:#26382d;flex:none}#note.bad{background:#51291f}#note[hidden]{display:none}#note span{flex:1;user-select:text}#note button,.upd button{background:#0e0f1080;border-radius:5px;padding:5px 12px}
 button.tag{cursor:pointer}button.tag:hover:not(:disabled){text-decoration:underline}
 .ph{position:absolute;inset:0;display:grid;place-items:center;font-size:52px;font-weight:700;color:#0e0f1066;padding-bottom:40px}
 .strip .ph{inset:0 70px 0 auto;font-size:34px;padding:0}
@@ -111,7 +112,7 @@ button.tag{cursor:pointer}button.tag:hover:not(:disabled){text-decoration:underl
 <body><div class="app"><nav class="rail" id="rail" aria-label="게임"></nav><main class="main" id="main"></main></div>
 <script>
 'use strict';
-const S={games:[],cur:null,pool:{},v:'A',mode:'top',low:false,shown:240,busy:null,note:null,menu:false};
+const S={games:[],cur:null,pool:{},v:'A',mode:'top',low:false,shown:240,busy:null,note:null,menu:false,ver:'',up:null};
 try{S.v=localStorage.getItem('view')==='B'?'B':'A'}catch{}
 const $=q=>document.querySelector(q);
 const send=(cmd,o={})=>window.ipc.postMessage(JSON.stringify({cmd,game:S.cur,...o}));
@@ -145,6 +146,8 @@ window.receive=m=>{
   else if(m.type==='progress'){S.busy=m.text;const b=$('.go');if(b){b.textContent=m.text+'…';return}}
   else if(m.type==='idle')S.busy=null;
   else if(m.type==='note')S.note=m;
+  else if(m.type==='about')S.ver=m.version;
+  else if(m.type==='update')S.up=m.version;
   draw();
 };
 const set=o=>{Object.assign(S,o);draw()};
@@ -159,11 +162,12 @@ function draw(){
   $('#rail').replaceChildren(...S.games.map(x=>h('button',{class:x.id===S.cur?'on':'','aria-current':x.id===S.cur,title:x.name,onclick:()=>set({cur:x.id,note:null,shown:240,menu:false})},h('b',{},x.glyph),x.short)));
   const n=S.note||(g.error?{kind:'bad',text:g.error}:null);
   const note=h('div',{id:'note',role:'status',class:n?.kind,hidden:!n},n&&[h('span',{},n.text),n.pick&&h('button',{onclick:()=>send('folder')},'게임 폴더 고르기'),S.note&&h('button',{onclick:()=>set({note:null})},'닫기')]);
-  if(!g.pools.length){$('#main').replaceChildren(note,hello(g),S.menu?menu(g):'');key='';return}
+  const up=S.up?h('div',{class:'upd',role:'status'},h('span',{},`새 버전 ${S.up}이 나왔어요. 앱을 끄고 새 파일로 덮어쓰면 기록은 그대로 남아요.`),h('button',{onclick:()=>send('open_update')},'다운로드 페이지 열기'),h('button',{onclick:()=>set({up:null})},'나중에')):'';
+  if(!g.pools.length){$('#main').replaceChildren(up,note,hello(g),S.menu?menu(g):'');key='';return}
   const p=pool(g);
   $('#main').replaceChildren(hero(g,p),
     h('div',{class:'ch',role:'tablist'},g.pools.map(x=>h('button',{role:'tab','aria-selected':String(x===p),class:x.total?'':'z',onclick:()=>{S.pool[g.id]=x.key;set({shown:240})}},x.name,h('span',{class:'n'},x.total?num(x.pity,x.pity_at_least):'–',h('small',{},' / '+x.hard))))),
-    note,body(g,p),S.menu?menu(g):'');
+    up,note,body(g,p),S.menu?menu(g):'');
   $('.ch').scrollLeft=cx||0;
   const k=[S.cur,g.uid,p.key,S.mode,S.v].join();if(k===key&&y)$('.body').scrollTop=y;key=k;
 }
@@ -177,7 +181,9 @@ function menu(g){
     it('게임 폴더 고르기',()=>send('folder')),
     g.folder&&it('게임 폴더 자동으로 찾기',()=>send('auto_folder')),
     it('저장된 기록 폴더 열기',()=>send('open_records')),
-    it('캐릭터 그림 새로 확인',()=>send('catalog')));
+    it('캐릭터 그림 새로 확인',()=>send('catalog')),
+    it('문제 알리기용 로그 열기',()=>send('open_log')),
+    S.ver&&h('p',{},'버전 '+S.ver));
 }
 function hello(g){
   return h('section',{class:'hello'},h('h1',{},`${g.name} ${g.verb} 기록을 가져와 볼까요?`),h('ol',{},g.steps.map(s=>h('li',{},s))),h('div',{class:'acts'},goBtn(),setBtn()));

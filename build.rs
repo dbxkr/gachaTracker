@@ -7,7 +7,7 @@ fn main() {
         return;
     }
     let ver = env::var("CARGO_PKG_VERSION").unwrap();
-    let nums = format!("{},0", ver.replace('.', ","));
+    let nums = format!("{},0", ver.split('-').next().unwrap().replace('.', ","));
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
     let rc = format!(
         r#"1 ICON "assets/icon.ico"

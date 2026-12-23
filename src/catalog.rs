@@ -10,8 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const BASE: &str = "http://myungboong.duckdns.org/tracker_update/";
-/// 배포할 때 서버의 공개 키를 넣으면 그 키만 믿는다. 비어 있으면 처음 받은 키를 기억한다.
-const PINNED_KEY: &str = "";
+/// 자료 서버의 공개 키. 이 키로 서명한 자료만 받는다.
+const SERVER_KEY: &str = "BH7tBEnYNUKNGyHHKMuHQwQKOdwf30purGBmEhMCy8XzFDinxet1/IAHf/a8TwLSHB8nizqMe0udZncMB0H8Q5w=";
 const MAX_FILE: u64 = 8 * 1024 * 1024;
 
 pub trait Files {
@@ -34,7 +34,6 @@ struct Manifest {
 /// PC에 받아 둔 상태
 #[derive(Serialize, Deserialize, Default)]
 struct Local {
-    key: String,
     updated: u64,
     files: BTreeMap<String, String>,
 }
@@ -75,11 +74,11 @@ fn write(path: &Path, b: &[u8]) -> Result<(), String> {
     run().map_err(|e: std::io::Error| format!("그림 자료를 저장하지 못했어요: {e}"))
 }
 
-fn open(raw: &[u8], trusted: &str) -> Result<(Manifest, String), String> {
+fn open(raw: &[u8], trusted: &str) -> Result<Manifest, String> {
     let bad = |_| "서버 자료의 형식이 맞지 않아요. 서버 스크립트가 새 버전인지 확인해 주세요.".to_string();
     let env: Envelope = serde_json::from_slice(raw).map_err(|e| bad(e.to_string()))?;
-    if !trusted.is_empty() && env.key != trusted {
-        return Err("서버의 서명 키가 바뀌어서 새 자료를 받지 않았어요.".into());
+    if env.key != trusted {
+        return Err("서버의 서명 키가 달라서 자료를 받지 않았어요.".into());
     }
     let ok = || -> Option<()> {
         let key = VerifyingKey::from_sec1_bytes(&B64.decode(&env.key).ok()?).ok()?;
@@ -87,15 +86,18 @@ fn open(raw: &[u8], trusted: &str) -> Result<(Manifest, String), String> {
         key.verify(env.manifest.as_bytes(), &sig).ok()
     };
     ok().ok_or("서버 자료의 서명이 맞지 않아 받지 않았어요.")?;
-    Ok((serde_json::from_str(&env.manifest).map_err(|e| bad(e.to_string()))?, env.key))
+    serde_json::from_str(&env.manifest).map_err(|e| bad(e.to_string()))
 }
 
 /// 서버에 새 자료가 있으면 바뀐 것만 받는다. `step` 은 화면을 다시 그릴 만할 때 불린다.
 pub fn update(net: &dyn Files, data: &Path, games: &[&str], step: &dyn Fn()) -> Result<Report, String> {
+    update_from(SERVER_KEY, net, data, games, step)
+}
+
+fn update_from(trusted: &str, net: &dyn Files, data: &Path, games: &[&str], step: &dyn Fn()) -> Result<Report, String> {
     let state_path = data.join("state.json");
     let mut local: Local = fs::read(&state_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-    let trusted = if PINNED_KEY.is_empty() { local.key.clone() } else { PINNED_KEY.into() };
-    let (m, key) = open(&net.get(&format!("{BASE}version.json"), 2 * 1024 * 1024)?, &trusted)?;
+    let m = open(&net.get(&format!("{BASE}version.json"), 2 * 1024 * 1024)?, trusted)?;
     // 예전 목록을 다시 내미는 경우는 무시
     if m.updated < local.updated {
         return Ok(Report::default());
@@ -107,7 +109,6 @@ pub fn update(net: &dyn Files, data: &Path, games: &[&str], step: &dyn Fn()) -> 
         .collect();
     // 이름표(json) 먼저, 작은 아이콘, 큰 그림 순
     todo.sort_by_key(|(rel, _)| (!rel.ends_with(".json"), rel.contains("/art/")));
-    local.key = key;
     let mut rep = Report::default();
     let mut streak = 0;
     for (rel, want) in todo {
@@ -202,21 +203,27 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         (s, d)
     }
+    fn up(s: &Srv, d: &Path, g: &[&str], f: &dyn Fn()) -> Result<Report, String> {
+        update_from(&pubkey(1), s, d, g, f)
+    }
+    fn pubkey(n: u8) -> String {
+        B64.encode(SigningKey::from_slice(&[n; 32]).unwrap().verifying_key().to_encoded_point(false))
+    }
     const G: &[&str] = &["zzz"];
 
     #[test]
     fn downloads_once_then_only_changes() {
         let (s, d) = setup("ok");
-        assert_eq!(update(&s, &d, G, &|| {}), Ok(Report { got: 3, failed: 0 }));
+        assert_eq!(up(&s, &d, G, &|| {}), Ok(Report { got: 3, failed: 0 }));
         assert_eq!(s.1.borrow()[..], ["version.json", "zzz.json", "img/zzz/1371.png", "img/zzz/art/1371.png"]);
         let it = items(&d, "zzz", &["1371", "9999"].into());
         assert_eq!((it["1371"]["art"].as_str(), it["1371"]["el"].as_u64(), it["9999"]["icon"].is_null()), (Some("img/zzz/art/1371.png"), Some(205), true));
         s.1.borrow_mut().clear();
-        assert_eq!(update(&s, &d, G, &|| {}), Ok(Report::default()));
+        assert_eq!(up(&s, &d, G, &|| {}), Ok(Report::default()));
         assert_eq!(s.1.borrow()[..], ["version.json"]);
         s.0.borrow_mut().insert("img/zzz/1661.png".into(), b"new".to_vec());
         publish(&s, 1, 11);
-        assert_eq!(update(&s, &d, G, &|| {}).unwrap().got, 1);
+        assert_eq!(up(&s, &d, G, &|| {}).unwrap().got, 1);
         fs::remove_dir_all(d).unwrap();
     }
     #[test]
@@ -224,22 +231,22 @@ mod tests {
         let (s, d) = setup("bad");
         // 파일만 바꿔치기
         s.0.borrow_mut().insert("img/zzz/1371.png".into(), b"swapped".to_vec());
-        assert_eq!(update(&s, &d, G, &|| {}), Ok(Report { got: 2, failed: 1 }));
+        assert_eq!(up(&s, &d, G, &|| {}), Ok(Report { got: 2, failed: 1 }));
         assert!(!d.join("img/zzz/1371.png").exists());
         // 다른 키로 서명한 목록
         publish(&s, 2, 99);
-        assert!(update(&s, &d, G, &|| {}).unwrap_err().contains("키가 바뀌어"));
+        assert!(up(&s, &d, G, &|| {}).unwrap_err().contains("키가 달라서"));
         // 목록 글자만 고침
         publish(&s, 1, 99);
         let t = String::from_utf8(s.0.borrow()["version.json"].clone()).unwrap().replace("\\\"updated\\\":99", "\\\"updated\\\":98");
         s.0.borrow_mut().insert("version.json".into(), t.into_bytes());
-        assert!(update(&s, &d, G, &|| {}).unwrap_err().contains("서명이"));
+        assert!(up(&s, &d, G, &|| {}).unwrap_err().contains("서명이"));
         // 옛 목록 재전송은 무시
         publish(&s, 1, 5);
-        assert_eq!(update(&s, &d, G, &|| {}), Ok(Report::default()));
+        assert_eq!(up(&s, &d, G, &|| {}), Ok(Report::default()));
         // 서명이 없는 예전 형식
         s.0.borrow_mut().insert("version.json".into(), br#"{"version":1,"files":{}}"#.to_vec());
-        assert!(update(&s, &d, G, &|| {}).unwrap_err().contains("스크립트"));
+        assert!(up(&s, &d, G, &|| {}).unwrap_err().contains("스크립트"));
         fs::remove_dir_all(d).unwrap();
     }
     #[test]
@@ -248,11 +255,17 @@ mod tests {
             assert_eq!(image_path(Path::new("d"), p, G).is_some(), ok, "{p}");
         }
     }
-    /// 실제 파이썬 스크립트가 만든 서명 확인 (GN_ENV 에 version.json 경로)
+    /// 실제 파이썬 스크립트가 만든 서명 확인 (GT_ENV 에 version.json 경로)
     #[test]
     fn reads_python_output() {
-        if let Ok(p) = std::env::var("GN_ENV") {
-            assert!(open(&fs::read(p).unwrap(), "").unwrap().0.files.contains_key("zzz.json"));
+        if let Ok(p) = std::env::var("GT_ENV") {
+            let raw = fs::read(p).unwrap();
+            let key = serde_json::from_slice::<Envelope>(&raw).unwrap().key;
+            assert!(open(&raw, &key).unwrap().files.contains_key("zzz.json"));
         }
+    }
+    #[test]
+    fn server_key_is_valid() {
+        assert!(VerifyingKey::from_sec1_bytes(&B64.decode(SERVER_KEY).unwrap()).is_ok());
     }
 }
