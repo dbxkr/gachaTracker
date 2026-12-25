@@ -22,6 +22,8 @@ pub struct Hoyo {
     pub top_rank: &'static str,
     pub mid_rank: &'static str,
     pub is_standard: fn(&Pull, &str) -> bool,
+    /// 호요랩 통계 도구
+    pub lab: Option<&'static hoyolab::Lab>,
 }
 
 const PAGE: usize = 20;
@@ -274,6 +276,18 @@ impl Provider for Hoyo {
 
     fn featured(&self, pool: &str, p: &Pull, _: &Ups) -> Option<bool> {
         Some(!(self.is_standard)(p, pool))
+    }
+
+    fn site(&self) -> Option<&'static Site> {
+        self.lab.map(|l| l.site)
+    }
+
+    fn past_label(&self) -> Option<&'static str> {
+        self.lab.map(|_| "호요랩에서 옛 기록 채우기")
+    }
+
+    fn past(&self, ctx: &Ctx, uid: &str) -> Result<String, String> {
+        self.lab.ok_or("이 게임은 옛 기록 채우기를 지원하지 않아요.")?.fill(ctx, self.game, uid)
     }
 
     fn collect(&self, ctx: &Ctx) -> Result<Done, Fail> {

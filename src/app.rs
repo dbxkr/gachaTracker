@@ -1,6 +1,6 @@
 //! Windows 창과 화면 사이의 연결.
 use crate::catalog::{self, Files};
-use crate::providers::{self, Ctx, Fail, Http, Web};
+use crate::providers::{self, Ctx, Fail, Http, Site, Web};
 use crate::store::Store;
 use crate::update::{self, Version};
 use crate::view;
@@ -102,7 +102,7 @@ fn log(root: &std::path::Path, text: &str) {
 /// 로그인 창과 주고받는 상태. 창은 화면 스레드에, 기록을 받는 쪽은 다른 스레드에 있다.
 #[derive(Default)]
 struct Login {
-    origin: Mutex<&'static str>,
+    site: Mutex<Option<&'static Site>>,
     loaded: AtomicBool,
     closed: AtomicBool,
     next: AtomicU64,
@@ -115,11 +115,14 @@ fn same_site(url: &str, origin: &str) -> bool {
 }
 
 impl Login {
+    fn origin(&self) -> &'static str {
+        self.site.lock().unwrap().map_or("", |s| s.origin)
+    }
     /// 창 안의 페이지가 보낸 답. 다른 사이트(소셜 로그인 화면 등)에서 온 것은 내용을 믿지 않는다.
     fn answer(&self, from: &str, body: &str) {
         let Ok(v) = serde_json::from_str::<Value>(body) else { return };
         let Some(tx) = v["id"].as_u64().and_then(|id| self.waiting.lock().unwrap().remove(&id)) else { return };
-        let ok = same_site(from, *self.origin.lock().unwrap());
+        let ok = same_site(from, self.origin());
         let _ = tx.send(if ok { (v["status"].as_u64().unwrap_or(0) as u16, v["body"].as_str().unwrap_or("").into()) } else { (0, String::new()) });
     }
     fn end(&self) {
@@ -131,9 +134,9 @@ impl Login {
 struct Bridge<'a>(&'a App);
 
 impl Web for Bridge<'_> {
-    fn open(&self, origin: &'static str) -> Result<(), String> {
+    fn open(&self, site: &'static Site) -> Result<(), String> {
         let l = &self.0.login;
-        *l.origin.lock().unwrap() = origin;
+        *l.site.lock().unwrap() = Some(site);
         l.loaded.store(false, Ordering::SeqCst);
         l.closed.store(false, Ordering::SeqCst);
         self.0.send(json!({"type": "web_open"}));
@@ -181,11 +184,18 @@ impl Web for Bridge<'_> {
     }
 }
 
-/// 로그인 창 안에서 같은 사이트의 주소를 조회하고 답을 앱에 넘기는 스크립트
-fn fetch_script(origin: &str, id: u64, path: &str) -> String {
+/// 로그인 창 안에서 주소를 조회하고 답을 앱에 넘기는 스크립트. 정해 둔 주소가 아니면 조회하지 않는다.
+fn fetch_script(site: &Site, id: u64, path: &str) -> String {
+    let how = if path.starts_with('/') {
+        "headers:{lang:'kr'},credentials:'same-origin',mode:'same-origin'"
+    } else if site.apis.iter().any(|a| same_site(path, a)) {
+        "credentials:'include',mode:'cors'"
+    } else {
+        return format!("window.ipc.postMessage(JSON.stringify({{id:{id},status:0,body:''}}))");
+    };
     format!(
-        "(async()=>{{let r={{id:{id},status:0,body:''}};try{{if(location.origin==={o}){{const x=await fetch({p},{{headers:{{lang:'kr'}},credentials:'same-origin',mode:'same-origin',cache:'no-store',signal:AbortSignal.timeout(15000)}});r.body=await x.text();r.status=x.status}}}}catch(e){{}}window.ipc.postMessage(JSON.stringify(r))}})()",
-        o = json!(origin), p = json!(path)
+        "(async()=>{{let r={{id:{id},status:0,body:''}};try{{if(location.origin==={o}){{const x=await fetch({p},{{{how},cache:'no-store',signal:AbortSignal.timeout(15000)}});r.body=await x.text();r.status=x.status}}}}catch(e){{}}window.ipc.postMessage(JSON.stringify(r))}})()",
+        o = json!(site.origin), p = json!(path)
     )
 }
 
@@ -285,6 +295,7 @@ impl App {
             full,
             now: SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs()),
             progress: &|t| self.send(json!({"type": "progress", "text": t})),
+            log: &|t| self.log(t),
         });
         match r {
             Ok(d) => {
@@ -312,6 +323,28 @@ impl App {
                 }
             }
         }
+    }
+
+    /// 조회 기간이 지난 옛 기록 채우기
+    fn past(self: &Arc<Self>, game: &str, uid: &str) {
+        let Some(p) = providers::find(game) else { return };
+        let r = p.past(&Ctx {
+            http: &Net::new(),
+            web: &Bridge(self),
+            store: &self.store,
+            folder: None,
+            home: PathBuf::new(),
+            full: false,
+            now: 0,
+            progress: &|t| self.send(json!({"type": "progress", "text": t})),
+            log: &|t| self.log(t),
+        }, uid);
+        self.refresh(Some(game));
+        match r {
+            Ok(m) => self.note("good", m),
+            Err(m) => self.note("bad", m),
+        }
+        self.update_catalog(false);
     }
 
     fn handle(self: &Arc<Self>, m: Value) {
@@ -349,7 +382,7 @@ impl App {
             return;
         }
         if self.busy.load(Ordering::SeqCst) {
-            if cmd == "sync" {
+            if cmd == "sync" || cmd == "past" {
                 self.send(json!({"type": "idle"}));
             }
             return self.note("bad", "진행 중인 작업이 끝난 뒤에 다시 해 주세요.");
@@ -361,6 +394,16 @@ impl App {
                 let full = m["full"] == true;
                 std::thread::spawn(move || {
                     me.sync(&game, full);
+                    me.busy.store(false, Ordering::SeqCst);
+                    me.send(json!({"type": "idle"}));
+                });
+            }
+            "past" => {
+                self.busy.store(true, Ordering::SeqCst);
+                let me = self.clone();
+                let uid = s("uid");
+                std::thread::spawn(move || {
+                    me.past(&game, &uid);
                     me.busy.store(false, Ordering::SeqCst);
                     me.send(json!({"type": "idle"}));
                 });
@@ -392,12 +435,13 @@ impl App {
                 self.save_cfg(&c, &game);
             }
             "logout" => {
+                let Some(site) = providers::find(&game).and_then(|p| p.site()) else { return };
                 // 로그인 창이 쓰던 폴더를 통째로 지운다. 창을 닫은 직후에는 브라우저가 잡고 있을 수 있어 몇 번 시도한다.
                 self.busy.store(true, Ordering::SeqCst);
                 self.send(json!({"type": "web_close"}));
                 let me = self.clone();
                 std::thread::spawn(move || {
-                    let dir = me.store.root.join("login");
+                    let dir = me.store.root.join(site.dir);
                     let gone = (0..12).any(|_| {
                         let _ = std::fs::remove_dir_all(&dir);
                         if dir.exists() {
@@ -406,6 +450,7 @@ impl App {
                         !dir.exists()
                     });
                     me.busy.store(false, Ordering::SeqCst);
+                    me.refresh(Some(&game));
                     if gone {
                         me.note("good", "로그아웃했어요. 저장된 기록은 그대로 있어요.");
                     } else {
@@ -564,28 +609,28 @@ pub fn run() {
     };
     // 로그인 창. 앱 화면과 저장 폴더를 나눠서, 로그아웃하면 이 폴더만 지운다.
     let main_id = window.id();
-    let login_dir = root.join("login");
+    let login_root = root.clone();
     let mut login: Option<(WebView, tao::window::Window)> = None;
     let open_login = {
         let app = app.clone();
         move |target: &tao::event_loop::EventLoopWindowTarget<Value>| -> Result<(WebView, tao::window::Window), String> {
-            let origin = *app.login.origin.lock().unwrap();
+            let site = app.login.site.lock().unwrap().ok_or("사이트 없음")?;
             let window = WindowBuilder::new()
-                .with_title(format!("로그인 - {}", origin.trim_start_matches("https://")))
+                .with_title(format!("로그인 - {}", site.origin.trim_start_matches("https://")))
                 .with_inner_size(LogicalSize::new(560.0, 820.0))
                 .with_visible(false)
                 .with_window_icon(tao::window::Icon::from_resource(1, None).ok())
                 .build(target)
                 .map_err(|e| e.to_string())?;
-            let mut ctx = WebContext::new(Some(login_dir.clone()));
+            let mut ctx = WebContext::new(Some(login_root.join(site.dir)));
             let (a, b) = (app.clone(), app.clone());
             let view = WebViewBuilder::new_with_web_context(&mut ctx)
-                .with_url(origin)
+                .with_url(site.start)
                 .with_devtools(false)
                 .with_navigation_handler(|u| u.starts_with("https://") || u == "about:blank")
                 .with_new_window_req_handler(|u, _| if u.starts_with("https://") { NewWindowResponse::Allow } else { NewWindowResponse::Deny })
                 .with_on_page_load_handler(move |e, url| {
-                    if matches!(e, PageLoadEvent::Finished) && same_site(&url, *a.login.origin.lock().unwrap()) {
+                    if matches!(e, PageLoadEvent::Finished) && same_site(&url, a.login.origin()) {
                         a.login.loaded.store(true, Ordering::SeqCst);
                     }
                 })
@@ -618,8 +663,9 @@ pub fn run() {
                     }
                 }
                 "web_get" => {
-                    if let (Some((view, _)), Some(id), Some(path)) = (&login, v["id"].as_u64(), v["path"].as_str()) {
-                        let _ = view.evaluate_script(&fetch_script(*app.login.origin.lock().unwrap(), id, path));
+                    let site = *app.login.site.lock().unwrap();
+                    if let (Some((view, _)), Some(site), Some(id), Some(path)) = (&login, site, v["id"].as_u64(), v["path"].as_str()) {
+                        let _ = view.evaluate_script(&fetch_script(site, id, path));
                     }
                 }
                 "web_show" => {

@@ -1,5 +1,6 @@
 //! 젠레스 존 제로
 use super::hoyo::Hoyo;
+use super::hoyolab;
 use crate::model::*;
 
 static GAME: Game = Game {
@@ -58,4 +59,5 @@ pub static ZZZ: Hoyo = Hoyo {
     top_rank: "4",
     mid_rank: "3",
     is_standard,
+    lab: Some(&hoyolab::ZZZ),
 };

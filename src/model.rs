@@ -30,6 +30,26 @@ pub struct Pull {
     pub free: bool,
 }
 
+/// 게임사의 통계 도구가 알려준 최고 등급 하나. 조회 기간이 지난 것도 들어 있다.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Past {
+    pub item_id: String,
+    pub name: String,
+    /// 게임 서버 시각 "YYYY-MM-DD HH:MM:SS"
+    pub time: String,
+    /// 직전 최고 등급 다음부터 센 횟수
+    pub count: u32,
+}
+
+/// 채널 하나의 통계 도구 자료. 오래된 것부터
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+pub struct Official {
+    /// 계정의 첫 최고 등급부터 빠짐없이 받았는가
+    #[serde(default)]
+    pub whole: bool,
+    pub tops: Vec<Past>,
+}
+
 /// 배너 하나의 이름과 확률이 오른 항목(모르면 빈 글자)
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Banner {
@@ -65,6 +85,9 @@ pub struct Account {
     pub overrides: BTreeMap<String, bool>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub banners: BTreeMap<String, Banner>,
+    /// 채널별 통계 도구 자료. 받은 기록과 섞지 않고 따로 둔다.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub official: BTreeMap<String, Official>,
 }
 
 impl Account {

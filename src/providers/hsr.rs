@@ -69,6 +69,7 @@ pub static HSR: Hoyo = Hoyo {
     top_rank: "5",
     mid_rank: "4",
     is_standard,
+    lab: None,
 };
 
 #[cfg(test)]

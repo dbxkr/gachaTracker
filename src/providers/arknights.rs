@@ -27,6 +27,14 @@ static GAME: Game = Game {
     ],
 };
 
+static SITE: Site = Site {
+    start: "https://account.yostar.kr",
+    origin: "https://account.yostar.kr",
+    apis: &[],
+    dir: "login",
+    logout: "요스타 로그아웃",
+};
+
 /// 한 번에 받는 개수
 const PAGE: usize = 100;
 const MAX_PAGES: usize = 500;
@@ -264,13 +272,13 @@ impl Provider for Arknights {
         None
     }
 
-    fn logout(&self) -> Option<&'static str> {
-        Some("요스타 로그아웃")
+    fn site(&self) -> Option<&'static Site> {
+        Some(&SITE)
     }
 
     fn collect(&self, ctx: &Ctx) -> Result<Done, Fail> {
         (ctx.progress)("요스타 계정 센터에 연결하는 중".into());
-        ctx.web.open("https://account.yostar.kr")?;
+        ctx.web.open(&SITE)?;
         let r = self.login(ctx).and_then(|uid| Ok((uid, self.rows(ctx)?)));
         ctx.web.close();
         let (uid, rows) = r?;

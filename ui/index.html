@@ -190,6 +190,7 @@ function menu(g){
     g.uids.length>0&&[h('p',{},'계정'),g.uids.map(u=>h('button',{class:u===g.uid?'cur':'',disabled:b,onclick:()=>{S.menu=false;send('account',{uid:u})}},g.labels[g.uids.indexOf(u)])),h('hr')],
     h('p',{},'화면 크기'),h('div',{class:'zoom'},[[0,'자동'],[100,'100%'],[125,'125%'],[150,'150%'],[175,'175%'],[200,'200%']].map(([z,t])=>h('button',{class:S.zoom===z?'cur':'','aria-pressed':String(S.zoom===z),onclick:()=>{set({zoom:z});send('zoom',{value:z})}},t))),h('hr'),
     has&&it('처음부터 전부 다시 받기',()=>sync(true)),
+    has&&g.past&&it(g.past,()=>{set({busy:'호요랩에 연결하는 중',note:null});send('past',{uid:g.uid})}),
     g.folder_hint&&it('게임 폴더 고르기',()=>send('folder')),
     g.folder&&it('게임 폴더 자동으로 찾기',()=>send('auto_folder')),
     has&&g.import&&it(g.import,()=>send('import',{uid:g.uid})),
@@ -220,8 +221,9 @@ function body(g,p){
   if(!p.total)return h('section',{class:'body'},h('div',{class:'none'},`여기서 뽑으면 ${T}이 쌓여요.`));
   const st=(k,v)=>h('div',{},k,h('b',{class:'n'},v)),sw=(m,t)=>h('button',{'aria-pressed':String(S.mode===m),onclick:()=>set({mode:m,shown:240})},t);
   return h('section',{class:'body'},
-    h('div',{class:'sum'},p.avg!=null&&st(T+' 평균',p.avg.toFixed(1)+'회'),p.tries>0&&st('픽업 성공',`${p.wins} / ${p.tries}`),st(T,p.top),st(M,p.mid),st('총 횟수',fmt(p.total)),
+    h('div',{class:'sum'},p.avg!=null&&st(T+' 평균',p.avg.toFixed(1)+'회'),p.tries>0&&st('픽업 성공',`${p.wins} / ${p.tries}`),st(T,p.top),st(M,num(p.mid,p.old>0)),st('총 횟수',num(fmt(p.total),p.total_at_least)),
       h('div',{class:'sw'},S.mode==='top'&&h('span',{class:'seg',role:'group','aria-label':'보기 방식'},['A','B'].map(k=>h('button',{'aria-pressed':String(S.v===k),onclick:()=>{try{localStorage.setItem('view',k)}catch{}set({v:k})}},icon(k),'View '+k))),h('span',{class:'seg',role:'group','aria-label':'기록 범위'},sw('top',T),sw('log','전체 기록')))),
+    p.old>0&&h('p',{class:'gap'},`옛 ${T} ${p.old}개는 게임사 통계에서 채웠어요. 그 구간의 다른 등급은 알 수 없어서 ${M} 개수에 +를 붙였어요.`),
     p.has_gap&&h('p',{class:'gap'},'오래 가져오지 않은 사이 서버에서 사라진 기록이 있을 수 있어요. 그 구간은 +로 표시하고 평균에서 뺐어요.'),
     S.mode==='log'?log(g,p):S.v==='A'?cards(g,p):strips(g,p));
 }

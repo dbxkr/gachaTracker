@@ -24,8 +24,8 @@ impl Http for Fake {
     fn pause(&self, _: u64) {}
 }
 impl Web for Fake {
-    fn open(&self, o: &'static str) -> Result<(), String> {
-        assert_eq!(o, "https://account.yostar.kr");
+    fn open(&self, o: &'static Site) -> Result<(), String> {
+        assert_eq!(o.origin, "https://account.yostar.kr");
         self.closed.set(false);
         Ok(())
     }
@@ -89,7 +89,7 @@ fn env(name: &str) -> Env {
     Env { store: Store { root: dir.clone() }, dir }
 }
 fn run(e: &Env, f: &Fake) -> Result<Done, Fail> {
-    Arknights.collect(&Ctx { http: f, web: f, store: &e.store, folder: None, home: PathBuf::new(), full: false, now: 5, progress: &|_| {} })
+    Arknights.collect(&Ctx { http: f, web: f, store: &e.store, folder: None, home: PathBuf::new(), full: false, now: 5, progress: &|_| {}, log: &|_| {} })
 }
 fn stats(e: &Env, key: &str) -> PoolStats {
     let a = e.store.load("arknights", "12345678").unwrap().unwrap();

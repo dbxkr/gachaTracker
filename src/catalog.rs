@@ -182,7 +182,7 @@ pub fn items(data: &Path, game: &str, used: &BTreeSet<&str>) -> Value {
         } else {
             (None, None)
         };
-        out.insert(id.to_string(), json!({"kind": x["kind"], "el": x["el"], "job": x["job"], "icon": icon, "art": art}));
+        out.insert(id.to_string(), json!({"name": x["name"], "kind": x["kind"], "el": x["el"], "job": x["job"], "icon": icon, "art": art}));
     }
     out.into()
 }

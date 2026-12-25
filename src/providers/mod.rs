@@ -9,6 +9,7 @@ use std::path::PathBuf;
 mod arknights;
 mod endfield;
 mod hoyo;
+mod hoyolab;
 mod hsr;
 mod zzz;
 
@@ -19,11 +20,25 @@ pub trait Http {
     fn pause(&self, ms: u64);
 }
 
+/// 로그인 창으로 여는 사이트
+#[derive(Debug, PartialEq)]
+pub struct Site {
+    /// 처음 여는 주소
+    pub start: &'static str,
+    pub origin: &'static str,
+    /// 이 창에서 조회해도 되는 다른 주소
+    pub apis: &'static [&'static str],
+    /// 로그인 상태를 두는 폴더 이름. 로그아웃하면 이 폴더만 지운다
+    pub dir: &'static str,
+    /// 로그아웃 메뉴 이름
+    pub logout: &'static str,
+}
+
 /// 로그인이 필요한 사이트를 여는 창. 요청은 그 창 안에서 나가고, 앱은 답만 받는다.
 pub trait Web {
     /// 창을 숨긴 채로 연다.
-    fn open(&self, origin: &'static str) -> Result<(), String>;
-    /// 같은 사이트 안의 주소를 조회한다. `path` 는 "/" 로 시작한다.
+    fn open(&self, site: &'static Site) -> Result<(), String>;
+    /// "/" 로 시작하면 그 사이트 안의 주소, 아니면 `Site::apis` 에 있는 주소를 조회한다.
     fn get(&self, path: &str) -> Result<String, String>;
     fn show(&self);
     fn hide(&self);
@@ -44,6 +59,8 @@ pub struct Ctx<'a> {
     pub full: bool,
     pub now: u64,
     pub progress: &'a dyn Fn(String),
+    /// 문제 알리기용 로그. 키, UID, 기록 내용은 넘기지 않는다
+    pub log: &'a dyn Fn(&str),
 }
 
 #[derive(Debug, PartialEq)]
@@ -78,9 +95,17 @@ pub trait Provider: Sync {
     fn account_label(&self, uid: &str) -> String {
         format!("UID {uid}")
     }
-    /// 로그인 창을 쓰는 게임이면, 로그아웃 메뉴 이름
-    fn logout(&self) -> Option<&'static str> {
+    /// 로그인 창을 쓰는 게임이면 그 사이트
+    fn site(&self) -> Option<&'static Site> {
         None
+    }
+    /// 조회 기간이 지난 옛 기록을 다른 곳에서 채울 수 있으면, 그 메뉴 이름
+    fn past_label(&self) -> Option<&'static str> {
+        None
+    }
+    /// 옛 기록을 채우고 결과를 알리는 글을 돌려준다.
+    fn past(&self, _ctx: &Ctx, _uid: &str) -> Result<String, String> {
+        Err("이 게임은 옛 기록 채우기를 지원하지 않아요.".into())
     }
     /// 다른 곳에서 만든 백업을 읽을 수 있으면, 그 메뉴 이름
     fn import_label(&self) -> Option<&'static str> {
@@ -122,7 +147,7 @@ fn clock(unix: u64, zone: i64) -> String {
 pub struct NoWeb;
 #[cfg(test)]
 impl Web for NoWeb {
-    fn open(&self, _: &'static str) -> Result<(), String> { unreachable!() }
+    fn open(&self, _: &'static Site) -> Result<(), String> { unreachable!() }
     fn get(&self, _: &str) -> Result<String, String> { unreachable!() }
     fn show(&self) {}
     fn hide(&self) {}

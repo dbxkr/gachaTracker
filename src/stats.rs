@@ -1,7 +1,7 @@
 //! 저장된 기록으로 천장·픽업 통계를 계산한다. 화면은 이 결과를 그리기만 한다.
 use crate::model::*;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 #[derive(Serialize, Debug)]
 pub struct Top {
@@ -21,6 +21,8 @@ pub struct Top {
     /// 천장에 들어가지 않는 무료 뽑기에서 나온 것 (count 는 0)
     pub free: bool,
     pub banner: String,
+    /// 통계 도구에서 온 옛 기록
+    pub old: bool,
 }
 
 /// 배너마다 한 번 있는 픽업 확정까지의 진행
@@ -42,6 +44,9 @@ pub struct PoolStats {
     pub total: usize,
     pub top: usize,
     pub mid: usize,
+    /// 통계 도구에서 온 옛 최고 등급의 수. 이 구간의 다른 등급은 모른다
+    pub old: usize,
+    pub total_at_least: bool,
     pub pity: u32,
     pub pity_at_least: bool,
     pub mid_pity: u32,
@@ -74,6 +79,37 @@ struct Up {
     open: bool,
 }
 
+/// 통계 도구 자료를 받은 기록에 맞춰 본다: (받은 기록보다 옛날 것, 받은 기록 id 마다 도구가 센 횟수)
+pub fn align<'a>(pulls: &[Pull], official: &'a [Past]) -> (Vec<&'a Past>, HashMap<String, u32>) {
+    let mut used = vec![false; official.len()];
+    let mut same = HashMap::new();
+    let tops: Vec<&Pull> = pulls.iter().filter(|p| p.tier == Tier::Top && !p.free).collect();
+    // 시각이 똑같은 것부터 짝을 짓고, 남은 것은 하루 안쪽에서 오래된 순서로 찾는다
+    for exact in [true, false] {
+        for p in &tops {
+            if same.contains_key(&p.id) {
+                continue;
+            }
+            let near = |o: &Past| if exact { o.time == p.time } else { (secs(&o.time) - secs(&p.time)).abs() <= 86400 };
+            if let Some(i) = (0..official.len()).find(|&i| !used[i] && official[i].item_id == p.item_id && near(&official[i])) {
+                used[i] = true;
+                same.insert(p.id.clone(), official[i].count);
+            }
+        }
+    }
+    let first = pulls.first().map(|p| p.time.as_str());
+    let old = official.iter().zip(used).filter(|(o, u)| !u && first.is_none_or(|f| o.time.as_str() < f)).map(|x| x.0).collect();
+    (old, same)
+}
+
+/// "YYYY-MM-DD HH:MM:SS" 를 초로. 두 시각의 차이를 볼 때만 쓴다.
+fn secs(t: &str) -> i64 {
+    let n = |a: usize, b: usize| t.get(a..b).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    let (y, m, d) = (n(0, 4), n(5, 7), n(8, 10));
+    let (y, m) = if m > 2 { (y, m - 3) } else { (y - 1, m + 9) };
+    (y * 365 + y / 4 - y / 100 + y / 400 + (153 * m + 2) / 5 + d) * 86400 + n(11, 13) * 3600 + n(14, 16) * 60 + n(17, 19)
+}
+
 /// `featured`: 최고 등급이 픽업이었는지. 판정할 자료가 없으면 None
 pub fn pool_stats(pool: &Pool, acc: &Account, featured: &dyn Fn(&Pull) -> Option<bool>) -> PoolStats {
     let empty = vec![];
@@ -91,6 +127,36 @@ pub fn pool_stats(pool: &Pool, acc: &Account, featured: &dyn Fn(&Pull) -> Option
     let (mut wins, mut tries) = (0, 0);
     let mut has_gap = false;
     let mut tops: Vec<Top> = vec![];
+
+    let official = acc.official.get(pool.key);
+    let (olds, same) = align(pulls, official.map_or(&[], |o| &o.tops));
+    // 받은 기록보다 앞에 있던 횟수. 첫 최고 등급까지 정확히 셀 수 있을 때만 확실하다
+    let mut before: u32 = olds.iter().map(|o| o.count).sum();
+    let mut before_known = olds.is_empty();
+    if !olds.is_empty() && official.is_some_and(|o| o.whole) && pool.rule == Rule::Featured {
+        sure = Some(false);
+    }
+    for (n, o) in olds.iter().enumerate() {
+        let id = format!("old:{}:{}:{n}", o.time, o.item_id);
+        let p = Pull { id: id.clone(), item_id: o.item_id.clone(), name: o.name.clone(), kind: String::new(), tier: Tier::Top, time: o.time.clone(), banner: String::new(), free: false };
+        let edited = acc.overrides.get(&id).copied();
+        let up = if pool.rule == Rule::Plain { None } else { edited.or_else(|| featured(&p)) };
+        let mut guaranteed = false;
+        if pool.rule == Rule::Featured {
+            let up = up == Some(true);
+            guaranteed = sure == Some(true) && up;
+            if sure == Some(false) {
+                tries += 1;
+                wins += up as u32;
+            }
+            sure = Some(!up);
+        }
+        tops.push(Top {
+            id, item: p.item_id, name: p.name, kind: p.kind, time: p.time, count: o.count, at_least: false,
+            featured: up, guaranteed, edited: edited.is_some(), free: false, banner: String::new(), old: true,
+        });
+    }
+    let first_top = pulls.iter().find(|p| p.tier == Tier::Top && !p.free).map(|p| p.id.as_str());
 
     for p in pulls {
         if acc.gaps.contains(&p.id) {
@@ -142,19 +208,26 @@ pub fn pool_stats(pool: &Pool, acc: &Account, featured: &dyn Fn(&Pull) -> Option
                     }
                     u.done |= up;
                 }
+                // 앞이 끊겨 정확히 모르던 횟수는 통계 도구가 센 것으로 채운다
+                let told = same.get(&p.id).copied().filter(|n| c.open && !p.free && *n >= c.pity);
+                if let (Some(n), true) = (told, first_top == Some(p.id.as_str())) {
+                    before += n - c.pity;
+                    before_known = true;
+                }
                 tops.push(Top {
                     id: p.id.clone(),
                     item: p.item_id.clone(),
                     name: p.name.clone(),
                     kind: p.kind.clone(),
                     time: p.time.clone(),
-                    count: if p.free { 0 } else { c.pity },
-                    at_least: c.open && !p.free,
+                    count: if p.free { 0 } else { told.unwrap_or(c.pity) },
+                    at_least: c.open && !p.free && told.is_none(),
                     featured: up,
                     guaranteed,
                     edited: edited.is_some(),
                     free: p.free,
                     banner: name(&p.banner),
+                    old: false,
                 });
                 if !p.free {
                     c.pity = 0;
@@ -171,7 +244,9 @@ pub fn pool_stats(pool: &Pool, acc: &Account, featured: &dyn Fn(&Pull) -> Option
         key: pool.key.into(),
         name: pool.name.into(),
         hard: pool.hard,
-        total: pulls.len(),
+        total: pulls.len() + before as usize,
+        total_at_least: !before_known,
+        old: olds.len(),
         top: tops.len(),
         mid,
         pity: now.pity,
